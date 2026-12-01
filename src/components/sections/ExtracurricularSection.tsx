@@ -1,380 +1,565 @@
-import React, { useState } from 'react';
-import { Award, Plus, Trash2, Edit2, Save, X, CheckCircle2, FolderDown } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Home,
+  HelpCircle,
+  Trash2,
+  Save,
+  FileSpreadsheet,
+  Upload,
+  Sparkles,
+  X
+} from 'lucide-react';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { useApp } from '../../context/AppContext';
-import { Extracurricular } from '../../types';
-import { StandardActionToolbar } from '../common/StandardActionToolbar';
+import { Extracurricular, Student } from '../../types';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
-import * as XLSX from 'xlsx';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
+import { matchesStudentRecord } from '../../utils/studentSyncHelper';
+
+type SlotNum = 1 | 2 | 3 | 4 | 5;
+
+const SLOT_DEFS: Array<{
+  slot: SlotNum;
+  groupTitle: string;
+  groupBg: string;
+  nameLabel: string;
+  nameBg: string;
+  nameText: string;
+  descBg: string;
+}> = [
+  {
+    slot: 1,
+    groupTitle: 'EKSTRAKURIKULER WAJIB',
+    groupBg: '#ffff00',
+    nameLabel: 'EKSTRAKURIKULER YANG DIIKUTI',
+    nameBg: '#00ff00',
+    nameText: '#000000',
+    descBg: '#ff9999'
+  },
+  {
+    slot: 2,
+    groupTitle: 'EKSTRAKURIKULER PILIHAN 1',
+    groupBg: '#9bc2e6',
+    nameLabel: 'Ekskul 2',
+    nameBg: '#00b0f0',
+    nameText: '#000000',
+    descBg: '#00b050'
+  },
+  {
+    slot: 3,
+    groupTitle: 'EKSTRAKURIKULER PILIHAN 2',
+    groupBg: '#ff7c80',
+    nameLabel: 'Ekskul 3',
+    nameBg: '#ffc000',
+    nameText: '#000000',
+    descBg: '#b4c6e7'
+  },
+  {
+    slot: 4,
+    groupTitle: 'EKSTRAKURIKULER PILIHAN 3',
+    groupBg: '#b4a7d6',
+    nameLabel: 'Ekskul 4',
+    nameBg: '#ff0000',
+    nameText: '#ffffff',
+    descBg: '#b4c6e7'
+  },
+  {
+    slot: 5,
+    groupTitle: 'EKSTRAKURIKULER PILIHAN 4',
+    groupBg: '#00ffff',
+    nameLabel: 'Ekskul 5',
+    nameBg: '#ff0000',
+    nameText: '#ffffff',
+    descBg: '#b4c6e7'
+  }
+];
+
+const EKSKUL_SUGGESTIONS = [
+  'Pramuka',
+  'Pramuka (Wajib)',
+  'Olahraga / Sepak Bola',
+  'Tari Daerah',
+  'Noken Kriya',
+  'Musik Tradisional',
+  'Paduan Suara',
+  'Dokter Kecil / UKS',
+  'Kerohanian',
+  'Literasi & Membaca',
+  'Seni Lukis'
+];
+
+const MAX_SHEET_ROWS = 60;
 
 export const ExtracurricularSection: React.FC = () => {
   const appContext = useApp();
-  const { db, selectedKelas, selectedSemester, filteredStudent, saveEkskul, deleteEkskul, showSaveNotification, setActiveMenu } = appContext;
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<Extracurricular | null>(null);
+  const {
+    db,
+    selectedKelas,
+    selectedSemester,
+    filteredStudent,
+    saveEkskul,
+    bulkSaveEkskul,
+    deleteEkskul,
+    showSaveNotification,
+    setActiveMenu,
+    openClearDataModal
+  } = appContext;
 
-  const siswaKelas = db.siswa.filter((s) => s.kelas === selectedKelas);
+  const [showHelp, setShowHelp] = useState(false);
 
-  const defaultNew: Extracurricular = {
-    id: `E00${db.ekstrakurikuler.length + 1}`,
-    nisn: siswaKelas[0]?.nisn || '',
-    namaSiswa: siswaKelas[0]?.namaSiswa || '',
-    kelas: selectedKelas,
-    semester: selectedSemester,
-    tahunPelajaran: db.sekolah.tahunPelajaran,
-    jenisEkstrakurikuler: 'Pramuka Siaga/Penggalang',
-    predikat: 'Baik',
-    keterangan: 'Aktif dan disiplin mengikuti kegiatan mingguan.'
-  };
+  const siswaKelas = useMemo(
+    () => db.siswa.filter((s) => s.kelas === selectedKelas),
+    [db.siswa, selectedKelas]
+  );
 
-  const [formData, setFormData] = useState<Extracurricular>(defaultNew);
+  const displayedStudents = useMemo(
+    () => (filteredStudent ? siswaKelas.filter((s) => s.idSiswa === filteredStudent.idSiswa) : siswaKelas),
+    [filteredStudent, siswaKelas]
+  );
 
-  const handleOpenAdd = () => {
-    setEditingItem(null);
-    setFormData({
-      ...defaultNew,
-      id: `E00${db.ekstrakurikuler.length + 1}`,
-      nisn: siswaKelas[0]?.nisn || '',
-      namaSiswa: siswaKelas[0]?.namaSiswa || ''
+  const totalRowSlots = filteredStudent
+    ? Math.max(displayedStudents.length, 1)
+    : Math.max(MAX_SHEET_ROWS, displayedStudents.length);
+
+  // Map each student's existing Extracurricular rows into slots 1..5
+  const studentSlotsMap = useMemo(() => {
+    const map = new Map<string, Partial<Record<SlotNum, Extracurricular>>>();
+
+    siswaKelas.forEach((student) => {
+      const studentRecords = db.ekstrakurikuler.filter(
+        (e) =>
+          matchesStudentRecord(e, student) &&
+          e.kelas === selectedKelas &&
+          e.semester === selectedSemester
+      );
+
+      const slots: Partial<Record<SlotNum, Extracurricular>> = {};
+      const unslotted: Extracurricular[] = [];
+
+      studentRecords.forEach((rec) => {
+        const inferredSlot =
+          rec.slotIndex ||
+          (rec.id.includes('_slot1_')
+            ? 1
+            : rec.id.includes('_slot2_')
+            ? 2
+            : rec.id.includes('_slot3_')
+            ? 3
+            : rec.id.includes('_slot4_')
+            ? 4
+            : rec.id.includes('_slot5_')
+            ? 5
+            : undefined);
+        if (inferredSlot && !slots[inferredSlot]) {
+          slots[inferredSlot] = rec;
+        } else {
+          unslotted.push(rec);
+        }
+      });
+
+      const slotOrder: SlotNum[] = [1, 2, 3, 4, 5];
+      unslotted.forEach((rec) => {
+        const freeSlot = slotOrder.find((s) => !slots[s]);
+        if (freeSlot) {
+          slots[freeSlot] = rec;
+        }
+      });
+
+      map.set(student.idSiswa, slots);
     });
-    setModalOpen(true);
-  };
 
-  const handleOpenEdit = (item: Extracurricular) => {
-    setEditingItem(item);
-    setFormData({ ...item });
-    setModalOpen(true);
-  };
+    return map;
+  }, [siswaKelas, db.ekstrakurikuler, selectedKelas, selectedSemester]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const matchedSiswa = db.siswa.find((s) => s.nisn === formData.nisn);
-    const finalized = {
-      ...formData,
-      namaSiswa: matchedSiswa ? matchedSiswa.namaSiswa : formData.namaSiswa
+  const handleCellChange = (
+    student: Student,
+    slot: SlotNum,
+    field: 'jenisEkstrakurikuler' | 'keterangan',
+    value: string
+  ) => {
+    const existing = studentSlotsMap.get(student.idSiswa)?.[slot];
+    const nextName = field === 'jenisEkstrakurikuler' ? value : existing?.jenisEkstrakurikuler || '';
+    const nextDesc = field === 'keterangan' ? value : existing?.keterangan || '';
+
+    if (!nextName.trim() && !nextDesc.trim()) {
+      if (existing?.id) {
+        deleteEkskul(existing.id);
+      }
+      return;
+    }
+
+    const recordId = existing?.id || `EKS_${student.idSiswa}_slot${slot}_${selectedSemester}`;
+    const updated: Extracurricular = {
+      id: recordId,
+      idSiswa: student.idSiswa,
+      nisn: student.nisn,
+      namaSiswa: student.namaSiswa,
+      kelas: selectedKelas,
+      semester: selectedSemester,
+      tahunPelajaran: db.sekolah.tahunPelajaran,
+      slotIndex: slot,
+      jenisEkstrakurikuler: nextName,
+      predikat: existing?.predikat || 'Baik',
+      keterangan: nextDesc
     };
-    saveEkskul(finalized);
-    setModalOpen(false);
+
+    saveEkskul(updated, true);
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm('Hapus data ekstrakurikuler ini?')) {
-      deleteEkskul(id);
+  const handleFillDefaultWajib = () => {
+    const toSave: Extracurricular[] = [];
+    displayedStudents.forEach((student) => {
+      const slot1 = studentSlotsMap.get(student.idSiswa)?.[1];
+      if (!slot1 || !slot1.jenisEkstrakurikuler.trim()) {
+        toSave.push({
+          id: slot1?.id || `EKS_${student.idSiswa}_slot1_${selectedSemester}`,
+          idSiswa: student.idSiswa,
+          nisn: student.nisn,
+          namaSiswa: student.namaSiswa,
+          kelas: selectedKelas,
+          semester: selectedSemester,
+          tahunPelajaran: db.sekolah.tahunPelajaran,
+          slotIndex: 1,
+          jenisEkstrakurikuler: 'Pramuka (Wajib)',
+          predikat: 'Baik',
+          keterangan: 'Aktif dan disiplin mengikuti kegiatan kepramukaan mingguan.'
+        });
+      }
+    });
+    if (toSave.length === 0) {
+      showSaveNotification('Seluruh siswa sudah memiliki data Ekstrakurikuler Wajib.');
+      return;
+    }
+    bulkSaveEkskul(toSave);
+  };
+
+  const handleSaveAll = () => {
+    const allCurrent: Extracurricular[] = [];
+    siswaKelas.forEach((student) => {
+      const slots = studentSlotsMap.get(student.idSiswa);
+      if (!slots) return;
+      ([1, 2, 3, 4, 5] as SlotNum[]).forEach((slot) => {
+        const rec = slots[slot];
+        if (rec && (rec.jenisEkstrakurikuler.trim() || rec.keterangan.trim())) {
+          allCurrent.push({ ...rec, slotIndex: slot });
+        }
+      });
+    });
+    if (allCurrent.length > 0) {
+      bulkSaveEkskul(allCurrent);
+    } else {
+      showSaveNotification('Data Ekstrakurikuler berhasil disimpan.');
     }
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['DATA KEGIATAN EKSTRAKURIKULER'],
-      [`Kelas: ${selectedKelas} • Semester: ${selectedSemester} • Tahun Ajaran: ${db.sekolah.tahunPelajaran}`],
-      [],
-      ['NO', 'NISN', 'NAMA SISWA', 'EKSTRAKURIKULER', 'PREDIKAT', 'KETERANGAN'],
-      ['(1)', '(2)', '(3)', '(4)', '(5)', '(6)'],
-      ...listEkskul.map((e, idx) => [
-        idx + 1,
-        e.nisn,
-        e.namaSiswa,
-        e.jenisEkstrakurikuler,
-        e.predikat,
-        e.keterangan
-      ])
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [{ wch: 6 }, { wch: 18 }, { wch: 30 }, { wch: 26 }, { wch: 14 }, { wch: 45 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Ekstrakurikuler');
-    XLSX.writeFile(wb, `ekstrakurikuler-kelas-${selectedKelas}-${selectedSemester}.xlsx`);
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'DATA KEGIATAN EKSTRAKURIKULER',
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Kelas: ${selectedKelas} • Semester: ${selectedSemester} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      headers: [
+        'NO',
+        'NAMA SISWA',
+        'EKSTRAKURIKULER WAJIB',
+        'DESKRIPSI WAJIB',
+        'EKSTRAKURIKULER PILIHAN 1',
+        'DESKRIPSI PILIHAN 1',
+        'EKSTRAKURIKULER PILIHAN 2',
+        'DESKRIPSI PILIHAN 2',
+        'EKSTRAKURIKULER PILIHAN 3',
+        'DESKRIPSI PILIHAN 3',
+        'EKSTRAKURIKULER PILIHAN 4',
+        'DESKRIPSI PILIHAN 4'
+      ],
+      rows: siswaKelas.map((s, idx) => {
+        const slots = studentSlotsMap.get(s.idSiswa) || {};
+        return [
+          idx + 1,
+          s.namaSiswa,
+          slots[1]?.jenisEkstrakurikuler || '',
+          slots[1]?.keterangan || '',
+          slots[2]?.jenisEkstrakurikuler || '',
+          slots[2]?.keterangan || '',
+          slots[3]?.jenisEkstrakurikuler || '',
+          slots[3]?.keterangan || '',
+          slots[4]?.jenisEkstrakurikuler || '',
+          slots[4]?.keterangan || '',
+          slots[5]?.jenisEkstrakurikuler || '',
+          slots[5]?.keterangan || ''
+        ];
+      })
+    });
+    appendStyledSheet(wb, ws, 'Ekstrakurikuler');
+    saveStyledWorkbook(wb, `ekstrakurikuler-kelas-${selectedKelas}-${selectedSemester}.xlsx`);
+    showSaveNotification('Data Ekstrakurikuler berhasil diekspor ke Excel (.xlsx)!');
   };
 
-  const handleImportFile = async (file: File) => {
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
       const result = await parseAndImportTemplate(file, 'template_ekskul', appContext);
-      if (result.success) {
-        showSaveNotification(result.message);
-      } else {
-        showSaveNotification(`Gagal impor: ${result.message}`);
-      }
-    } catch (e: any) {
-      console.error(e);
-      showSaveNotification('Gagal mengimpor file: ' + (e?.message || 'Format tidak sesuai'));
+      showSaveNotification(
+        result.success ? result.message : `Gagal impor: ${result.message}`
+      );
+    } catch (err: any) {
+      showSaveNotification(`Gagal mengimpor file: ${err?.message || 'Format tidak sesuai'}`);
     }
+    e.target.value = '';
   };
 
-  const rawEkskul = db.ekstrakurikuler.filter(
-    (e) => e.kelas === selectedKelas && e.semester === selectedSemester
-  );
-
-  // Pastikan setiap siswa di kelas terpilih otomatis masuk daftar ekstrakurikuler dengan nama terbaru dari Data Siswa
-  const listEkskul: Extracurricular[] = [
-    ...rawEkskul.map((e) => {
-      const matched = db.siswa.find((s) => s.nisn === e.nisn);
-      return matched ? { ...e, namaSiswa: matched.namaSiswa } : e;
-    }),
-    ...siswaKelas
-      .filter((s) => !rawEkskul.some((e) => e.nisn === s.nisn))
-      .map((s) => ({
-        id: `EKS_${s.nisn}_pramuka_${selectedSemester}`,
-        tahunPelajaran: db.sekolah.tahunPelajaran,
-        semester: selectedSemester,
-        kelas: selectedKelas,
-        nisn: s.nisn,
-        namaSiswa: s.namaSiswa,
-        jenisEkstrakurikuler: 'Pramuka (Wajib)',
-        predikat: 'Baik' as const,
-        keterangan: 'Aktif dan disiplin dalam mengikuti seluruh kegiatan kepramukaan.'
-      }))
-  ];
-
-  const displayedEkskul = filteredStudent
-    ? listEkskul.filter((e) => e.nisn === filteredStudent.nisn)
-    : listEkskul;
-
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-amber-50 text-amber-700 rounded-xl border border-amber-100">
-            <Award size={28} />
+    <div className="bg-[#00ff00] min-h-screen p-2 sm:p-3 rounded-xl shadow-inner">
+      {/* TOP TOOLBAR STRIP */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Black Box with Home, Help, Delete */}
+          <div className="bg-black border-2 border-red-600 px-2 py-0.5 flex items-center gap-1.5 shadow">
+            <button
+              onClick={() => setActiveMenu('dashboard')}
+              className="w-7 h-7 rounded-full bg-sky-600 hover:bg-sky-500 text-white border border-sky-300 flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+              title="Kembali ke Dashboard"
+            >
+              <Home size={14} />
+            </button>
+            <button
+              onClick={() => setShowHelp((prev) => !prev)}
+              className="w-7 h-7 rounded-full bg-purple-700 hover:bg-purple-600 text-white border border-purple-300 flex items-center justify-center cursor-pointer"
+              title="Panduan Pengisian Ekstrakurikuler"
+            >
+              <HelpCircle size={14} />
+            </button>
+            <button
+              onClick={() => openClearDataModal()}
+              className="w-7 h-7 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-300 flex items-center justify-center cursor-pointer"
+              title="Bersihkan Data Ekstrakurikuler"
+            >
+              <Trash2 size={13} />
+            </button>
           </div>
-          <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-amber-700">
-              Pengembangan Bakat & Minat
-            </span>
-            <h2 className="text-xl font-bold text-slate-800">Kegiatan Ekstrakurikuler</h2>
-            <p className="text-xs text-slate-500">
-              Tabel EKSTRAKURIKULER: Pramuka, Olahraga, Tari Daerah, Noken Kriya, dan Musik Tradisional.
-            </p>
-          </div>
+
+          <h1 className="text-base sm:text-lg font-extrabold tracking-wide uppercase text-black font-serif">
+            EKSTRAKURIKULER
+          </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Right Action Controls */}
+        <div className="flex flex-wrap items-center gap-1">
+          <div className="bg-white rounded border border-black px-1 py-0">
+            <StudentFilterSelect compact />
+          </div>
+
           <button
-            onClick={() => setActiveMenu('template_data')}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-amber-200"
-            title="Lihat & Unduh Template Data Ekstrakurikuler"
+            onClick={handleFillDefaultWajib}
+            className="h-7 px-2 bg-yellow-300 hover:bg-yellow-200 text-slate-950 font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Isi otomatis Ekskul Wajib (Pramuka) untuk siswa yang masih kosong"
           >
-            <FolderDown size={14} /> Unduh Template Ekskul
+            <Sparkles size={12} />
+            <span>Isi Pramuka</span>
           </button>
+
           <button
-            onClick={handleOpenAdd}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+            onClick={handleSaveAll}
+            className="h-7 px-2 bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Simpan & Hubungkan semua data Ekstrakurikuler ke Rapor"
           >
-            <Plus size={15} /> Tambah Data Ekstrakurikuler
+            <Save size={12} />
+            <span>Simpan</span>
           </button>
+
+          <button
+            onClick={handleExportExcel}
+            className="h-7 px-2 bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Ekspor Tabel Ekstrakurikuler ke Excel (.xlsx)"
+          >
+            <FileSpreadsheet size={12} />
+            <span>Excel</span>
+          </button>
+
+          <label
+            className="h-7 px-2 bg-indigo-700 hover:bg-indigo-600 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Impor Data Ekstrakurikuler dari Excel"
+          >
+            <Upload size={12} />
+            <span>Impor</span>
+            <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFile} className="hidden" />
+          </label>
         </div>
       </div>
 
-      {/* BARIS TOMBOL AKSI LENGKAP EKSTRAKURIKULER DI SAMPING / DI ATAS INPUT */}
-      <StandardActionToolbar
-        title="Aksi Ekstrakurikuler"
-        badge={`Kelas ${selectedKelas} • ${listEkskul.length} Data`}
-        onSave={handleOpenAdd}
-        saveLabel="Tambah Ekskul"
-        onUpdate={handleOpenAdd}
-        updateLabel="Update Ekskul"
-        onEdit={handleOpenAdd}
-        editLabel="Edit Ekskul"
-        onCancel={() => {}}
-        cancelLabel="Batal"
-        onDelete={() => {
-          if (listEkskul.length > 0) {
-            handleDelete(listEkskul[listEkskul.length - 1].id);
-          }
-        }}
-        deleteLabel="Hapus Item Terakhir"
-        onImport={handleImportFile}
-        importLabel="Impor Excel (.xlsx)"
-        onExport={handleExportExcel}
-        exportLabel="Expor Excel (.xlsx)"
-        onUpload={handleImportFile}
-        uploadLabel="Upload File"
-        onClear={() => {}}
-        clearLabel="Bersihkan Filter"
-        templateLabel="Template Ekskul"
-      />
-
-      {/* Filter Nama Siswa */}
-      <div className="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <StudentFilterSelect />
-        <span className="text-[11px] text-slate-500 font-medium">
-          {filteredStudent
-            ? `Menampilkan ekstrakurikuler untuk: ${filteredStudent.namaSiswa}`
-            : `Menampilkan ${displayedEkskul.length} data ekstrakurikuler di Kelas ${selectedKelas}`}
-        </span>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-900 text-white uppercase text-[10px] tracking-wider font-bold">
-              <tr>
-                <th className="py-3 px-3">No</th>
-                <th className="py-3 px-3">NISN & Nama Siswa</th>
-                <th className="py-3 px-3">Jenis Kegiatan Ekstrakurikuler</th>
-                <th className="py-3 px-3 text-center">Predikat</th>
-                <th className="py-3 px-3">Keterangan / Catatan Pembina</th>
-                <th className="py-3 px-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {displayedEkskul.map((e, idx) => (
-                <tr key={e.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-3 text-slate-400 font-mono">{idx + 1}</td>
-                  <td className="py-3 px-3">
-                    <div className="font-bold text-slate-800">{e.namaSiswa}</div>
-                    <div className="text-[10px] text-slate-500 font-mono">{e.nisn}</div>
-                  </td>
-                  <td className="py-3 px-3 font-semibold text-slate-700">
-                    {e.jenisEkstrakurikuler}
-                  </td>
-                  <td className="py-3 px-3 text-center">
-                    <span
-                      className={`px-2.5 py-0.5 rounded text-[10px] font-bold ${
-                        e.predikat === 'Sangat Baik'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : e.predikat === 'Baik'
-                          ? 'bg-blue-100 text-blue-800'
-                          : e.predikat === 'Cukup'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-rose-100 text-rose-800'
-                      }`}
-                    >
-                      {e.predikat}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 text-slate-600">{e.keterangan}</td>
-                  <td className="py-3 px-3 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={() => handleOpenEdit(e)}
-                        className="p-1.5 hover:bg-slate-100 text-blue-600 rounded-lg cursor-pointer"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(e.id)}
-                        className="p-1.5 hover:bg-slate-100 text-rose-600 rounded-lg cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {listEkskul.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
-                    Belum ada data siswa/ekstrakurikuler untuk kelas {selectedKelas}.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
-            <div className="bg-gradient-to-r from-amber-700 to-orange-700 p-5 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base flex items-center gap-2">
-                <Award size={18} /> {editingItem ? 'Edit Ekstrakurikuler' : 'Tambah Ekstrakurikuler Siswa'}
-              </h3>
-              <button onClick={() => setModalOpen(false)} className="text-white/80 hover:text-white">
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Pilih Siswa *</label>
-                <select
-                  value={formData.nisn}
-                  onChange={(e) => {
-                    const chosen = siswaKelas.find((s) => s.nisn === e.target.value);
-                    setFormData({
-                      ...formData,
-                      nisn: e.target.value,
-                      namaSiswa: chosen ? chosen.namaSiswa : ''
-                    });
-                  }}
-                  className="w-full px-3 py-2 border rounded-xl font-bold"
-                >
-                  {siswaKelas.map((s) => (
-                    <option key={s.nisn} value={s.nisn}>
-                      {s.namaSiswa} ({s.nisn})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Jenis Ekstrakurikuler *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.jenisEkstrakurikuler}
-                  onChange={(e) => setFormData({ ...formData, jenisEkstrakurikuler: e.target.value })}
-                  placeholder="Pramuka, Olahraga, Kesenian..."
-                  className="w-full px-3 py-2 border rounded-xl font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Predikat Penilaian</label>
-                <select
-                  value={formData.predikat}
-                  onChange={(e: any) => setFormData({ ...formData, predikat: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-xl font-bold"
-                >
-                  <option value="Sangat Baik">Sangat Baik</option>
-                  <option value="Baik">Baik</option>
-                  <option value="Cukup">Cukup</option>
-                  <option value="Perlu Bimbingan">Perlu Bimbingan</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Keterangan Aktivitas</label>
-                <textarea
-                  rows={3}
-                  value={formData.keterangan}
-                  onChange={(e) => setFormData({ ...formData, keterangan: e.target.value })}
-                  placeholder="Contoh: Aktif dan disiplin mengikuti kegiatan perkemahan serta latihan rutin."
-                  className="w-full px-3 py-2 border rounded-xl leading-relaxed"
-                />
-              </div>
-
-              <div className="pt-4 border-t flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                  Catatan: Data Berhasil Disimpan & Terhubung Otomatis
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    className="px-4 py-2 border rounded-xl font-medium"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold flex items-center gap-1.5"
-                  >
-                    <Save size={14} /> Simpan Data
-                  </button>
-                </div>
-              </div>
-            </form>
+      {/* HELP PANEL */}
+      {showHelp && (
+        <div className="mb-2 bg-white border-2 border-black p-3 rounded shadow-lg text-xs text-slate-800">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-1 mb-1.5">
+            <h3 className="font-bold text-slate-900">
+              Panduan Pengisian Kegiatan Ekstrakurikuler (Kelas {selectedKelas} • Semester {selectedSemester})
+            </h3>
+            <button
+              onClick={() => setShowHelp(false)}
+              className="p-0.5 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
+              aria-label="Tutup Panduan"
+            >
+              <X size={15} />
+            </button>
           </div>
+          <ul className="list-disc pl-5 space-y-1">
+            <li>
+              <strong>5 Slot Ekstrakurikuler:</strong> Tersedia 1 kolom <em>Ekstrakurikuler Wajib</em> (kuning) dan 4 kolom <em>Ekstrakurikuler Pilihan (1–4)</em>. Ketik langsung nama kegiatan dan deskripsinya pada sel tabel.
+            </li>
+            <li>
+              <strong>Tersambung Otomatis ke Rapor:</strong> Seluruh isian yang memiliki nama atau deskripsi otomatis muncul pada <em>Rapor Akademik</em>, <em>Rapor PTS</em>, <em>Buku Induk</em>, dan <em>Cetak Rapor</em> siswa.
+            </li>
+            <li>
+              <strong>Simpan Otomatis:</strong> Setiap ketikan tersimpan langsung; klik tombol <strong>Simpan</strong> kapan saja untuk membuat titik simpan riwayat (Undo/Redo) dan sinkronisasi penuh.
+            </li>
+          </ul>
         </div>
       )}
+
+      {/* SUGGESTION DATALIST */}
+      <datalist id="ekskul-suggestions">
+        {EKSKUL_SUGGESTIONS.map((item) => (
+          <option key={item} value={item} />
+        ))}
+      </datalist>
+
+      {/* SPREADSHEET TABLE */}
+      <div className="bg-white border-2 border-black shadow-xl overflow-x-auto">
+        <table className="w-full border-collapse text-[11px] text-black">
+          <thead>
+            {/* Row 1 */}
+            <tr>
+              <th
+                rowSpan={3}
+                className="border border-black bg-[#8db4e2] text-black font-bold italic text-center px-1.5 py-1 w-9 sticky left-0 z-20"
+              >
+                No.
+              </th>
+              <th
+                rowSpan={3}
+                className="border border-black bg-[#8db4e2] text-black font-bold italic text-center px-2 py-1 min-w-[175px] sticky left-9 z-20"
+              >
+                Nama
+              </th>
+              <th
+                colSpan={10}
+                className="border border-black bg-[#00ffff] text-black font-extrabold uppercase tracking-wider text-center py-1 text-xs"
+              >
+                EKSTRAKURIKULER
+              </th>
+            </tr>
+
+            {/* Row 2 */}
+            <tr>
+              {SLOT_DEFS.map((def) => (
+                <th
+                  key={`grp-${def.slot}`}
+                  colSpan={2}
+                  style={{ backgroundColor: def.groupBg }}
+                  className="border border-black text-black font-extrabold uppercase text-center py-1 px-2 text-[10px] whitespace-nowrap"
+                >
+                  {def.groupTitle}
+                </th>
+              ))}
+            </tr>
+
+            {/* Row 3 */}
+            <tr>
+              {SLOT_DEFS.map((def) => (
+                <React.Fragment key={`sub-${def.slot}`}>
+                  <th
+                    style={{ backgroundColor: def.nameBg, color: def.nameText }}
+                    className={`border border-black font-extrabold text-center px-1.5 py-1 min-w-[115px] leading-tight ${
+                      def.slot === 1 ? 'text-[8px] uppercase' : 'text-[10px]'
+                    }`}
+                  >
+                    {def.nameLabel}
+                  </th>
+                  <th
+                    style={{ backgroundColor: def.descBg }}
+                    className="border border-black text-black font-bold text-center px-2 py-1 min-w-[190px] text-[11px]"
+                  >
+                    Deskripsi
+                  </th>
+                </React.Fragment>
+              ))}
+            </tr>
+          </thead>
+
+          <tbody>
+            {Array.from({ length: totalRowSlots }).map((_, rowIdx) => {
+              const student = displayedStudents[rowIdx];
+              const slots = student ? studentSlotsMap.get(student.idSiswa) || {} : {};
+              const rowNum = filteredStudent ? 1 : rowIdx + 1;
+
+              return (
+                <tr
+                  key={student ? student.idSiswa : `empty-ekskul-row-${rowIdx}`}
+                  className="hover:bg-sky-50/40"
+                >
+                  <td className="border border-black bg-[#d9d9d9] text-center font-medium py-1 px-1 sticky left-0 z-10 h-[26px]">
+                    {rowNum}
+                  </td>
+                  <td className="border border-black bg-[#d9d9d9] px-2 py-1 font-semibold text-left sticky left-9 z-10 whitespace-nowrap">
+                    {student ? student.namaSiswa : ''}
+                  </td>
+
+                  {SLOT_DEFS.map((def) => {
+                    const entry = slots[def.slot];
+                    return (
+                      <React.Fragment key={`cell-${rowIdx}-${def.slot}`}>
+                        <td className="border border-black p-0 bg-white">
+                          {student ? (
+                            <input
+                              type="text"
+                              list="ekskul-suggestions"
+                              value={entry?.jenisEkstrakurikuler || ''}
+                              onChange={(e) =>
+                                handleCellChange(
+                                  student,
+                                  def.slot,
+                                  'jenisEkstrakurikuler',
+                                  e.target.value
+                                )
+                              }
+                              placeholder={def.slot === 1 ? 'Pramuka...' : ''}
+                              className="w-full h-full px-1.5 py-1 text-[11px] font-semibold text-slate-900 bg-transparent focus:bg-yellow-50 focus:outline-none"
+                            />
+                          ) : (
+                            <div className="h-[24px]" />
+                          )}
+                        </td>
+                        <td className="border border-black p-0 bg-white">
+                          {student ? (
+                            <input
+                              type="text"
+                              value={entry?.keterangan || ''}
+                              onChange={(e) =>
+                                handleCellChange(student, def.slot, 'keterangan', e.target.value)
+                              }
+                              placeholder={
+                                entry?.jenisEkstrakurikuler ? 'Tulis deskripsi kegiatan...' : ''
+                              }
+                              className="w-full h-full px-1.5 py-1 text-[11px] text-slate-800 bg-transparent focus:bg-yellow-50 focus:outline-none"
+                            />
+                          ) : (
+                            <div className="h-[24px]" />
+                          )}
+                        </td>
+                      </React.Fragment>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

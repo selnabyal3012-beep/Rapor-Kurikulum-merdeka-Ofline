@@ -313,16 +313,15 @@ RINGKASAN ALUR PENGGUNAAN:
             )
           },
           {
-            title: '2.2 Manajemen Data Guru (Nama Dulu Baru NIP)',
+            title: '2.2 Pengaturan Kepala Sekolah & Guru Kelas di Profil Sekolah',
             content: (
               <div className="space-y-3 text-slate-700 leading-relaxed text-sm">
                 <p>
-                  Pada menu <strong>DATA GURU</strong>, sistem menerapkan format baku yaitu <strong>Nama Lengkap & Gelar Pendidik terlebih dahulu, baru kemudian NIP</strong>:
+                  Pengisian nama dan NIP <strong>Kepala Sekolah</strong> serta <strong>Guru Kelas</strong> dilakukan langsung di menu <strong>IDENTITAS SEKOLAH (PROFIL SEKOLAH)</strong> dan otomatis terhubung ke semua lembar rapor, piagam, dan buku induk:
                 </p>
-                <div className="bg-purple-50 border-l-4 border-purple-600 p-3 rounded-r-xl text-xs space-y-1 text-purple-950">
-                  <p>• <strong>Nama Lengkap & Gelar Guru:</strong> Ditulis lengkap beserta gelar akademik/profesi (contoh: <em>Selpius Nabyal, S.Pd.Gr.</em>).</p>
-                  <p>• <strong>NIP (Nomor Induk Pegawai):</strong> Ditulis di kolom kedua. Khusus bagi guru honorer atau kontrak daerah di pedalaman Papua, kolom NIP bersifat opsional (boleh diisi tanda hubung <em>&apos;-&apos;</em> atau dikosongkan).</p>
-                  <p>• <strong>Tabel & Ekspor Excel:</strong> Pada tampilan tabel dan berkas unduhan spreadsheet, kolom Nama Lengkap Guru selalu berada di urutan awal sebelum NIP.</p>
+                <div className="bg-purple-50 border border-purple-200 p-3 rounded-xl text-xs space-y-1 text-purple-950">
+                  <p>• <strong>Kepala Sekolah &amp; NIP:</strong> Diisi pada baris Kepala Sekolah di tabel Profil Sekolah (NIP opsional bila belum tersedia).</p>
+                  <p>• <strong>Guru Kelas &amp; NIP:</strong> Diisi pada baris Guru Kelas di tabel Profil Sekolah dan otomatis mengisi tanda tangan Wali Kelas pada Rapor Akademik, Rapor PTS, Rapor P5, dan Buku Induk.</p>
                 </div>
               </div>
             )
@@ -471,7 +470,7 @@ RINGKASAN ALUR PENGGUNAAN:
                   </div>
                 </div>
                 <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl text-xs text-purple-950">
-                  <strong>Tombol Sinkronisasi Cepat (1 Klik):</strong> Anda dapat mengklik tombol <strong>&ldquo;⚡ Hubungkan ke Semua Rapor&rdquo;</strong> pada menu Tujuan Pembelajaran, Deskripsi Rapor, Input Nilai, atau Pusat Cetak Rapor untuk memperbarui seluruh narasi rapor siswa seketika.
+                  <strong>Tombol Sinkronisasi Cepat (1 Klik):</strong> Anda dapat mengklik tombol <strong>&ldquo;⚡ Hubungkan ke Semua Rapor&rdquo;</strong> pada menu Tujuan Pembelajaran, Input Nilai, atau Pusat Cetak Rapor untuk memperbarui seluruh narasi rapor siswa seketika.
                 </div>
               </div>
             )
@@ -869,7 +868,7 @@ RINGKASAN ALUR PENGGUNAAN:
             title: 'Tanya 2: Bagaimana cara menambah mata pelajaran Muatan Lokal (Bahasa Daerah / Bahasa Inggris)?',
             content: (
               <p className="text-xs text-slate-700 leading-relaxed">
-                <strong>Jawab:</strong> Masuk ke menu <strong>DATA MATA PELAJARAN</strong>, lalu klik <strong>Tambah Mata Pelajaran</strong>. Tuliskan nama mapel (misal: <em>Bahasa Daerah Oksibil</em> atau <em>Bahasa Inggris</em>), tentukan kelompok (Wajib / Muatan Lokal), lalu klik Simpan. Mapel baru akan otomatis tersedia di menu input nilai dan lembar rapor.
+                <strong>Jawab:</strong> Masuk ke menu <strong>KKM &amp; KKTP PELAJARAN</strong>, pilih jumlah Muatan Lokal (1–5), lalu ketik nama mapel (misal: <em>Bahasa Daerah Oksibil</em>) dan nilai KKM-nya, kemudian klik <strong>Masukan Rumus &amp; Hubungkan ke Semua Mapel</strong>. Mapel baru akan otomatis tersedia di menu input nilai dan lembar rapor.
               </p>
             )
           },
@@ -952,31 +951,33 @@ RINGKASAN ALUR PENGGUNAAN:
           </div>
 
           {/* Quick Action Toolbar */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <button
               onClick={handlePrint}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg transition-all cursor-pointer hover:scale-105"
+              title="Cetak Buku Panduan (A4 / PDF)"
+              aria-label="Cetak Buku Panduan"
+              className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-xs transition-all cursor-pointer"
             >
               <Printer size={16} />
-              <span>Cetak Buku Panduan (A4 / PDF)</span>
             </button>
 
             <button
               onClick={handleCopySummary}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition-all cursor-pointer"
+              title={copied ? 'Ringkasan Disalin!' : 'Salin Ringkasan Panduan'}
+              aria-label="Salin Ringkasan Panduan"
+              className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all cursor-pointer"
             >
               {copied ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
-              <span>{copied ? 'Ringkasan Disalin!' : 'Salin Ringkasan Panduan'}</span>
             </button>
 
             <button
               type="button"
-              onClick={openClearDataModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs border border-rose-400/50 shadow-lg transition-all cursor-pointer"
-              title="Bersihkan seluruh data aplikasi di semua menu"
+              onClick={() => openClearDataModal()}
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50 shadow-xs transition-all cursor-pointer"
+              title="Bersihkan Data 1 Mata Pelajaran / Menu / Semua"
+              aria-label="Bersihkan Data"
             >
-              <Trash2 size={16} />
-              <span>Bersihkan Data Semua</span>
+              <Trash2 size={14} />
             </button>
 
             <div className="flex items-center gap-1.5 ml-auto text-xs text-slate-400">

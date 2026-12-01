@@ -4,7 +4,12 @@ import { useApp } from '../../context/AppContext';
 import { P5Stage } from '../../types';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
-import * as XLSX from 'xlsx';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 
 export const P5StagesSection: React.FC = () => {
@@ -55,17 +60,12 @@ export const P5StagesSection: React.FC = () => {
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['DATA ALUR TAHAPAN PROJEK P5'],
-      [`Tahun Ajaran: ${db.sekolah.tahunPelajaran}`],
-      [],
-      ['NO', 'JUDUL PROJEK', 'TAHAPAN', 'URAIAN KEGIATAN', 'TANGGAL'],
-      ['(1)', '(2)', '(3)', '(4)', '(5)'],
-      ...db.p5Tahapan.map((t, idx) => {
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'DATA ALUR TAHAPAN PROJEK P5',
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      headers: ['NO', 'JUDUL PROJEK', 'TAHAPAN', 'URAIAN KEGIATAN', 'TANGGAL'],
+      rows: db.p5Tahapan.map((t, idx) => {
         const pr = db.p5Projek.find((p) => p.idProjek === t.idProjek);
         return [
           idx + 1,
@@ -75,11 +75,9 @@ export const P5StagesSection: React.FC = () => {
           t.tanggal
         ];
       })
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [{ wch: 6 }, { wch: 28 }, { wch: 18 }, { wch: 45 }, { wch: 14 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Tahapan P5');
-    XLSX.writeFile(wb, `tahapan-projek-p5-sdn-balil.xlsx`);
+    });
+    appendStyledSheet(wb, ws, 'Tahapan P5');
+    saveStyledWorkbook(wb, `tahapan-projek-p5-sdn-balil.xlsx`);
   };
 
   const handleImportFile = async (file: File) => {
@@ -97,37 +95,40 @@ export const P5StagesSection: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-indigo-50 text-indigo-700 rounded-xl border border-indigo-100">
-            <Milestone size={28} />
+      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-100 shrink-0">
+            <Milestone size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-indigo-700">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-indigo-700 block leading-none">
               Alur Pelaksanaan Projek
             </span>
-            <h2 className="text-xl font-bold text-slate-800">Tahapan Projek P5 (Kokurikuler)</h2>
-            <p className="text-xs text-slate-500">
-              Tabel TAHAPAN_PROJEK: Alur 5 tahap (Pengenalan, Kontekstualisasi, Aksi, Refleksi, Tindak Lanjut).
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">Tahapan Projek P5 (Kokurikuler)</h2>
+            <p className="text-[11px] text-slate-500">
+              TAHAPAN_PROJEK: Alur 5 tahap (Pengenalan, Kontekstualisasi, Aksi, Refleksi, Tindak Lanjut).
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setActiveMenu('template_data')}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-indigo-200"
-            title="Lihat & Unduh Template Tahapan Projek P5"
+            className="w-7 h-7 inline-flex items-center justify-center bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-md transition-colors cursor-pointer border border-indigo-200"
+            title="Unduh Template Tahapan Projek P5"
+            aria-label="Unduh Template Tahap P5"
           >
-            <FolderDown size={14} /> Unduh Template Tahap P5
+            <FolderDown size={13} />
           </button>
           <button
             onClick={handleOpenAdd}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+            title="Tambah Tahap Projek"
+            aria-label="Tambah Tahap Projek"
+            className="w-7 h-7 inline-flex items-center justify-center bg-indigo-700 hover:bg-indigo-800 text-white rounded-md transition-all shadow-2xs cursor-pointer"
           >
-            <Plus size={15} /> Tambah Tahap Projek
+            <Plus size={14} />
           </button>
         </div>
       </div>

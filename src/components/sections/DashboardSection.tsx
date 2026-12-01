@@ -28,12 +28,20 @@ import {
   Award,
   Save,
   Zap,
-  Trash2
+  Trash2,
+  Eye,
+  Link2,
+  FileDown,
+  CheckCircle2,
+  RefreshCw
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { usePWA } from '../../hooks/usePWA';
 import { InstallPcModal } from '../modals/InstallPcModal';
 import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
+import { StudentFilterSelect } from '../common/StudentFilterSelect';
+import { matchesStudentScore } from '../../utils/studentSyncHelper';
+import { downloadFullAppBundleHtml } from '../../utils/htmlExportHelper';
 
 export const DashboardSection: React.FC = () => {
   const {
@@ -41,16 +49,47 @@ export const DashboardSection: React.FC = () => {
     selectedKelas,
     selectedSemester,
     selectedFase,
+    filteredStudent,
+    setSelectedStudentFilter,
     setActiveMenu,
     setPrintTargetStudentId,
     syncAllData,
     saveAllData,
     globalSaveStatus,
     lastSavedTime,
-    openClearDataModal
+    openClearDataModal,
+    showSaveNotification
   } = useApp();
-  const { isOnline, isInstallable, isInstalled, triggerInstall } = usePWA();
+  const {
+    isOnline,
+    isOfflineReady,
+    isStandaloneFile,
+    isPreparingOffline,
+    prepareOfflineMode
+  } = usePWA();
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [isDownloadingOfflineHtml, setIsDownloadingOfflineHtml] = useState(false);
+
+  const handleQuickPrepareOffline = async () => {
+    const status = await prepareOfflineMode(true);
+    showSaveNotification(
+      status.swActive || status.cachedAssetsCount > 0 || status.isStandaloneFile
+        ? 'Mode Offline Papua Pedalaman siap! Aplikasi & data sudah dikunci di laptop.'
+        : 'Cache offline disiapkan. Klik Unduh File Offline (.HTML) untuk salin ke flashdisk.'
+    );
+  };
+
+  const handleQuickDownloadOfflineHtml = async () => {
+    try {
+      setIsDownloadingOfflineHtml(true);
+      await downloadFullAppBundleHtml(db);
+      showSaveNotification('File Aplikasi Offline (.HTML) siap pakai tanpa internet berhasil diunduh!');
+    } catch {
+      showSaveNotification('Gagal menyiapkan file offline (.HTML). Coba lagi.');
+    } finally {
+      setIsDownloadingOfflineHtml(false);
+    }
+  };
 
   // Tab filter for demographic statistics: 'kelas' vs 'sekolah'
   const [demografiScope, setDemografiScope] = useState<'kelas' | 'sekolah'>('kelas');
@@ -175,74 +214,88 @@ export const DashboardSection: React.FC = () => {
             Aplikasi Rapor Kurikulum Merdeka
           </h2>
           <p className="text-emerald-100 text-xs sm:text-sm leading-relaxed mb-4">
-            Tahun Pelajaran <strong>{db.sekolah.tahunPelajaran}</strong> ({selectedSemester}). Selamat datang di sistem penilaian dan pengolahan rapor terpadu untuk Kelas <strong>{selectedKelas}</strong> (Fase {selectedFase}) SD Negeri Balil, Oksibil, Kabupaten Pegunungan Bintang.
+            Tahun Pelajaran <strong>{db.sekolah.tahunPelajaran}</strong> ({selectedSemester}). Selamat datang di sistem penilaian dan pengolahan rapor terpadu untuk Kelas <strong>{db.sekolah.rombel || selectedKelas}</strong> (Fase {db.sekolah.fase || selectedFase}) {db.sekolah.namaSekolah || 'SD Negeri Balil'}, {db.sekolah.distrikKecamatan || 'Oksibil'}, {db.sekolah.kabupatenLabel || 'Kabupaten'} {db.sekolah.kabupaten || 'Pegunungan Bintang'}.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               onClick={() => setActiveMenu('input_nilai')}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Input Nilai Akademik"
+              aria-label="Input Nilai Akademik"
+              className="w-8 h-8 inline-flex items-center justify-center bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg transition-all shadow-md cursor-pointer"
             >
-              <FileSpreadsheet size={15} /> Input Nilai Akademik
+              <FileSpreadsheet size={16} />
             </button>
             <button
               onClick={() => setActiveMenu('rapor_akademik')}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-semibold text-xs rounded-xl transition-all border border-white/20 cursor-pointer"
+              title="Lihat Rapor Siswa"
+              aria-label="Lihat Rapor Siswa"
+              className="w-8 h-8 inline-flex items-center justify-center bg-white/10 hover:bg-white/20 text-white rounded-lg transition-all border border-white/20 cursor-pointer"
             >
-              <FileSpreadsheet size={15} /> Lihat Rapor Siswa
+              <Eye size={16} />
             </button>
             <button
               onClick={() => setActiveMenu('cetak_rapor')}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Cetak Rapor"
+              aria-label="Cetak Rapor"
+              className="w-8 h-8 inline-flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-all shadow-md cursor-pointer"
             >
-              <Printer size={15} /> Cetak Rapor
+              <Printer size={16} />
             </button>
             <button
               onClick={() => syncAllData()}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs rounded-xl transition-all shadow-md cursor-pointer border border-amber-300"
-              title="Hubungkan semua data: Sekolah, Siswa, Agama, Nilai, Rapor, Kepala Sekolah, Wali Kelas"
+              className="w-8 h-8 inline-flex items-center justify-center bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 rounded-lg transition-all shadow-md cursor-pointer border border-amber-300"
+              title="Hubungkan Semua Data: Sekolah, Siswa, Agama, Nilai, Rapor, Kepala Sekolah, Wali Kelas"
+              aria-label="Hubungkan Semua Data"
             >
-              <Zap size={15} className="text-slate-950" /> Hubungkan Semua Data
+              <Zap size={16} className="text-slate-950" />
             </button>
-            <div className="inline-flex items-center gap-2">
+            <div className="inline-flex items-center gap-1.5">
               <button
                 onClick={saveAllData}
                 disabled={globalSaveStatus === 'saving'}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer border border-emerald-300 disabled:opacity-60 disabled:cursor-not-allowed"
-                title="Simpan seluruh data ke database lokal"
+                className="w-8 h-8 inline-flex items-center justify-center bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg transition-all shadow-md cursor-pointer border border-emerald-300 disabled:opacity-60 disabled:cursor-not-allowed"
+                title="Simpan Semua Data"
+                aria-label="Simpan Semua Data"
               >
-                <Save size={15} /> Simpan Semua Data
+                <Save size={16} />
               </button>
               <SaveStatusIndicator
                 status={globalSaveStatus}
+                compact
                 lastSavedText={lastSavedTime}
               />
             </div>
             <button
               onClick={() => setActiveMenu('buku_panduan')}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs rounded-xl transition-all shadow-md cursor-pointer ring-2 ring-indigo-400/30"
+              title="Buku Panduan Lengkap"
+              aria-label="Buku Panduan Lengkap"
+              className="w-8 h-8 inline-flex items-center justify-center bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-all shadow-md cursor-pointer ring-1 ring-indigo-400/30"
             >
-              <BookOpen size={15} /> Buku Panduan Lengkap
+              <BookOpen size={16} />
             </button>
             <button
               onClick={() => setShowInstallModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Pasang di Laptop (Mode Offline)"
+              aria-label="Pasang di Laptop"
+              className="w-8 h-8 inline-flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-all shadow-md cursor-pointer"
             >
-              <Laptop size={15} /> Pasang di Laptop (Offline)
+              <Laptop size={16} />
             </button>
             <button
               type="button"
-              onClick={openClearDataModal}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer border border-rose-400/50"
-              title="Bersihkan seluruh data menu ini atau bersihkan semua data di semua menu"
+              onClick={() => openClearDataModal()}
+              className="w-7 h-7 inline-flex items-center justify-center bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition-all shadow-md cursor-pointer border border-rose-400/50"
+              title="Bersihkan Data 1 Mata Pelajaran / Menu / Semua"
+              aria-label="Bersihkan Data"
             >
-              <Trash2 size={15} /> Bersihkan Data Semua
+              <Trash2 size={14} />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Prominent Offline & Online Banner Card */}
+      {/* Prominent Offline & Online Banner Card (Khusus Papua Pedalaman) */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-5 text-white border border-indigo-800/50 shadow-lg relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
@@ -252,7 +305,7 @@ export const DashboardSection: React.FC = () => {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="font-bold text-sm sm:text-base text-white flex items-center gap-1.5">
-                  Aplikasi Rapor Siap Digunakan Tanpa Internet (Mode Offline di Laptop)
+                  Mode Offline Khusus Papua Pedalaman (Buka Tanpa Internet)
                 </span>
                 {isOnline ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
@@ -264,30 +317,49 @@ export const DashboardSection: React.FC = () => {
                     <WifiOff size={11} /> Jaringan: OFFLINE (Aktif Siap Pakai)
                   </span>
                 )}
+                {(isOfflineReady || isStandaloneFile) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">
+                    <CheckCircle2 size={11} /> {isStandaloneFile ? 'File Portabel Offline' : 'Cache Offline Siap'}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/10 text-slate-300">
-                  <ShieldCheck size={11} className="text-sky-300" /> Data Tersimpan di Laptop
+                  <ShieldCheck size={11} className="text-sky-300" /> LocalStorage + IndexedDB
                 </span>
               </div>
               <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
-                Bapak/Ibu Guru dapat memasang (menginstal) aplikasi rapor ini langsung ke komputer atau laptop. Setelah terpasang, aplikasi dapat dibuka dari ikon desktop kapan saja, <strong>sepenuhnya tanpa kuota atau sinyal internet</strong> di ruang kelas SD Negeri Balil.
+                Dirancang agar tetap lancar di wilayah tanpa sinyal atau internet terbatas. Klik <strong>Unduh Offline (.HTML)</strong> untuk simpan 1 file lengkap ke flashdisk (tinggal klik 2x tanpa internet), atau klik <strong>Pasang di Laptop</strong> untuk membuat shortcut desktop.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isStandaloneFile && (
+              <button
+                type="button"
+                onClick={handleQuickPrepareOffline}
+                disabled={isPreparingOffline}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw size={14} className={isPreparingOffline ? 'animate-spin' : ''} />
+                <span>{isPreparingOffline ? 'MENYIAPKAN...' : 'SIAPKAN CACHE OFFLINE'}</span>
+              </button>
+            )}
             <button
+              type="button"
+              onClick={handleQuickDownloadOfflineHtml}
+              disabled={isDownloadingOfflineHtml}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-60"
+            >
+              <FileDown size={15} />
+              <span>{isDownloadingOfflineHtml ? 'MENYIAPKAN...' : 'UNDUH OFFLINE (.HTML)'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowInstallModal(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs rounded-xl transition-all shadow-md hover:scale-105 cursor-pointer"
             >
               <Download size={15} />
-              <span>PASANG / INSTAL DI LAPTOP</span>
-            </button>
-            <button
-              onClick={() => setShowInstallModal(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white font-medium text-xs rounded-xl border border-white/20 transition-all cursor-pointer"
-            >
-              <WifiOff size={14} className="text-amber-400" />
-              <span>Panduan Offline</span>
+              <span>PASANG / PANDUAN</span>
             </button>
           </div>
         </div>
@@ -329,8 +401,8 @@ export const DashboardSection: React.FC = () => {
           </div>
           <div className="mt-3 text-[11px] text-emerald-600 font-medium flex items-center justify-between border-t border-slate-100 pt-2">
             <span>{db.tujuanPembelajaran.length} Tujuan Belajar (TP)</span>
-            <button onClick={() => setActiveMenu('mata_pelajaran')} className="hover:underline flex items-center gap-1 cursor-pointer">
-              Lihat Mapel <ArrowRight size={11} />
+            <button onClick={() => setActiveMenu('kkm_pelajaran')} className="hover:underline flex items-center gap-1 cursor-pointer">
+              Lihat Mapel & KKM <ArrowRight size={11} />
             </button>
           </div>
         </div>
@@ -355,22 +427,26 @@ export const DashboardSection: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 4 */}
+        {/* Card 4: Identitas & Guru Kelas */}
         <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs hover:shadow-md transition-shadow">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Tenaga Pendidik</span>
+            <span className="text-xs font-semibold text-slate-500">Guru Kelas &amp; Kepala Sekolah</span>
             <div className="p-2 bg-purple-50 text-purple-600 rounded-lg">
-              <Users size={18} />
+              <UserCheck size={18} />
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-800">{db.guru.length}</span>
-            <span className="text-xs text-slate-500">Guru & Staf</span>
+          <div className="mt-2">
+            <div className="text-sm font-bold text-slate-800 truncate">
+              {db.sekolah.waliKelas || '-'}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+              Kepsek: {db.sekolah.namaKepalaSekolah || '-'}
+            </div>
           </div>
           <div className="mt-3 text-[11px] text-purple-600 font-medium flex items-center justify-between border-t border-slate-100 pt-2">
-            <span>PNS, PPPK & Honorer</span>
-            <button onClick={() => setActiveMenu('data_guru')} className="hover:underline flex items-center gap-1 cursor-pointer">
-              Daftar Guru <ArrowRight size={11} />
+            <span>Kelas {db.sekolah.rombel || db.sekolah.kelas || selectedKelas}</span>
+            <button onClick={() => setActiveMenu('identitas_sekolah')} className="hover:underline flex items-center gap-1 cursor-pointer">
+              Profil Sekolah <ArrowRight size={11} />
             </button>
           </div>
         </div>
@@ -682,16 +758,19 @@ export const DashboardSection: React.FC = () => {
 
           {/* Quick List Siswa Kelas Ini */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h3 className="font-bold text-slate-800 text-sm">
                 Daftar Siswa Kelas {selectedKelas} (Fase {selectedFase})
               </h3>
-              <button
-                onClick={() => setActiveMenu('data_siswa')}
-                className="text-xs text-emerald-700 hover:text-emerald-800 font-semibold cursor-pointer"
-              >
-                Lihat Semua ({siswaKelas.length} Siswa) &rarr;
-              </button>
+              <div className="flex items-center gap-2">
+                <StudentFilterSelect compact />
+                <button
+                  onClick={() => setActiveMenu('data_siswa')}
+                  className="text-xs text-emerald-700 hover:text-emerald-800 font-semibold cursor-pointer"
+                >
+                  Lihat Semua ({siswaKelas.length} Siswa) &rarr;
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -707,11 +786,17 @@ export const DashboardSection: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {siswaKelas.slice(0, 8).map((s) => {
-                    const studentScores = db.nilaiAkademik.filter((n) => n.nisn === s.nisn && n.semester === selectedSemester);
+                  {(filteredStudent
+                    ? siswaKelas.filter((s) => s.idSiswa === filteredStudent.idSiswa)
+                    : siswaKelas.slice(0, 8)
+                  ).map((s) => {
+                    const studentScores = db.nilaiAkademik.filter(
+                      (n) => matchesStudentScore(n, s) && n.semester === selectedSemester && n.nilaiAkhir > 0
+                    );
                     const isComplete = studentScores.length >= totalMapel;
+                    const isLinked = filteredStudent?.idSiswa === s.idSiswa;
                     return (
-                      <tr key={s.idSiswa} className="hover:bg-slate-50/70">
+                      <tr key={s.idSiswa} className={isLinked ? 'bg-emerald-50/60' : 'hover:bg-slate-50/70'}>
                         <td className="py-2.5 px-3 font-mono text-slate-600">
                           {(s.nisn && !s.nisn.startsWith('BLM_') && s.nisn !== '-') ? s.nisn : '-'}
                         </td>
@@ -738,15 +823,32 @@ export const DashboardSection: React.FC = () => {
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right">
-                          <button
-                            onClick={() => {
-                              setPrintTargetStudentId(s.idSiswa);
-                              setActiveMenu('rapor_akademik');
-                            }}
-                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded text-[11px] font-semibold transition-colors cursor-pointer"
-                          >
-                            Buka Rapor
-                          </button>
+                          <div className="inline-flex items-center gap-1 justify-end">
+                            <button
+                              onClick={() => setSelectedStudentFilter(isLinked ? 'SEMUA' : s.idSiswa)}
+                              title={isLinked ? 'Lepas Filter Siswa' : `Hubungkan ${s.namaSiswa} ke Semua Menu`}
+                              aria-label={`Hubungkan ${s.namaSiswa}`}
+                              className={`w-7 h-7 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                                isLinked
+                                  ? 'bg-emerald-600 text-white border-emerald-700'
+                                  : 'bg-slate-50 hover:bg-emerald-50 text-emerald-700 border-slate-200'
+                              }`}
+                            >
+                              <Link2 size={13} />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSelectedStudentFilter(s.idSiswa);
+                                setPrintTargetStudentId(s.idSiswa);
+                                setActiveMenu('rapor_akademik');
+                              }}
+                              title={`Buka Rapor ${s.namaSiswa}`}
+                              aria-label={`Buka Rapor ${s.namaSiswa}`}
+                              className="w-7 h-7 inline-flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Eye size={13} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

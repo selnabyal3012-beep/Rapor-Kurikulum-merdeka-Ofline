@@ -1,109 +1,297 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  Award,
   Printer,
-  Medal,
-  Sparkles,
-  Trophy,
-  Star,
   Download,
-  CheckCircle2,
-  Users,
-  Settings2,
-  Calendar,
-  Layers,
-  FileCheck,
   Upload,
-  Image as ImageIcon,
-  ExternalLink,
-  ShieldCheck,
-  Check
+  Home,
+  Lock,
+  Unlock,
+  X,
+  RotateCcw,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  SlidersHorizontal,
+  HelpCircle,
+  Minimize2,
+  Maximize2,
+  CalendarDays,
+  Stamp
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ClassLevel, SemesterType } from '../../types';
-import { LogoKabupaten, LogoTutWuriHandayani } from '../common/OfficialLogos';
-import { StandardActionToolbar } from '../common/StandardActionToolbar';
-import * as XLSX from 'xlsx';
+import {
+  LogoKabupaten,
+  LogoTutWuriHandayani,
+  compressLogoImageFile
+} from '../common/OfficialLogos';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 import { matchesStudentScore } from '../../utils/studentSyncHelper';
 
-type CertificateTheme = 'gold' | 'navy' | 'emerald';
-
-interface AwardOption {
+interface AwardPreset {
   id: string;
-  title: string;
-  badge: string;
-  defaultDescription: string;
-  icon: string;
+  label: string;
+  rankTitle: string;
+  verseLine1: string;
+  verseLine2: string;
 }
 
-const AWARD_PRESETS: AwardOption[] = [
+const AWARD_PRESETS: AwardPreset[] = [
+  {
+    id: 'peringkat_otomatis',
+    label: 'Otomatis Sesuai Peringkat Kelas',
+    rankTitle: '',
+    verseLine1: 'Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan',
+    verseLine2: 'Di Masa Yang Akan Datang'
+  },
   {
     id: 'juara1',
-    title: 'JUARA I (PERINGKAT PERTAMA)',
-    badge: '🏆 JUARA I',
-    defaultDescription: 'Atas prestasi luar biasa meraih Peringkat I (Pertama) dalam pencapaian akademik dan ketuntasan belajar dengan nilai rata-rata tertinggi.',
-    icon: '🥇'
+    label: 'Peringkat Pertama (Juara I)',
+    rankTitle: 'Peringkat Pertama',
+    verseLine1: 'Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan',
+    verseLine2: 'Di Masa Yang Akan Datang'
   },
   {
     id: 'juara2',
-    title: 'JUARA II (PERINGKAT KEDUA)',
-    badge: '🥈 JUARA II',
-    defaultDescription: 'Atas prestasi istimewa meraih Peringkat II (Kedua) dalam pencapaian hasil belajar akademik dengan dedikasi dan ketekunan tinggi.',
-    icon: '🥈'
+    label: 'Peringkat Kedua (Juara II)',
+    rankTitle: 'Peringkat Kedua',
+    verseLine1: 'Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan',
+    verseLine2: 'Di Masa Yang Akan Datang'
   },
   {
     id: 'juara3',
-    title: 'JUARA III (PERINGKAT KETIGA)',
-    badge: '🥉 JUARA III',
-    defaultDescription: 'Atas prestasi gemilang meraih Peringkat III (Ketiga) dalam pencapaian hasil belajar akademik dengan integritas dan kedisiplinan belajar.',
-    icon: '🥉'
+    label: 'Peringkat Ketiga (Juara III)',
+    rankTitle: 'Peringkat Ketiga',
+    verseLine1: 'Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan',
+    verseLine2: 'Di Masa Yang Akan Datang'
   },
   {
     id: 'teladan_p5',
-    title: 'SISWA TELADAN PROFIL PELAJAR PANCASILA',
-    badge: '🌟 TELADAN P5',
-    defaultDescription: 'Atas pengamalan nilai-nilai Profil Pelajar Pancasila, berakhlak mulia, bergotong royong, berkebinekaan global, mandiri, bernalar kritis, dan kreatif.',
-    icon: '🌟'
+    label: 'Siswa Teladan Profil Pelajar Pancasila',
+    rankTitle: 'Siswa Teladan P5',
+    verseLine1: 'Atas Pengamalan Nilai-Nilai Profil Pelajar Pancasila Dengan Akhlak Mulia',
+    verseLine2: 'Semoga Menjadi Teladan Di Lingkungan Sekolah Dan Masyarakat'
   },
   {
     id: 'rajin',
-    title: 'PENGHARGAAN KEHADIRAN & DISIPLIN TERBAIK',
-    badge: '🎖️ 100% HADIR',
-    defaultDescription: 'Atas kedisiplinan dan kehadiran tanpa absen (100% kehadiran) serta selalu tepat waktu dalam mengikuti kegiatan belajar mengajar.',
-    icon: '⏰'
-  },
-  {
-    id: 'bakat',
-    title: 'SISWA BERPRESTASI MINAT & BAKAT',
-    badge: '🎨 SENI & BAKAT',
-    defaultDescription: 'Atas kreativitas, keaktifan, dan partisipasi istimewa dalam kegiatan ekstrakurikuler serta pelestarian seni budaya daerah Papua.',
-    icon: '🎨'
+    label: 'Kehadiran & Disiplin Terbaik',
+    rankTitle: 'Siswa Teladan Disiplin & Kehadiran Terbaik',
+    verseLine1: 'Atas Keteladanan Kedisiplinan Dan Kehadiran Penuh Sepanjang Semester',
+    verseLine2: 'Semoga Tetap Konsisten Meraih Prestasi Gemilang'
   }
 ];
+
+const FONT_OPTIONS = [
+  { label: 'Times New Roman (Standar Resmi)', value: '"Tinos", "Times New Roman", Times, serif' },
+  { label: 'Georgia (Klasik Elegan)', value: 'Georgia, "Times New Roman", serif' },
+  { label: 'EB Garamond (Buku Resmi)', value: '"EB Garamond", Georgia, serif' },
+  { label: 'Lora (Serif Modern)', value: '"Lora", Georgia, serif' },
+  { label: 'Calibri / Carlito (Bersih)', value: '"Carlito", Calibri, Arial, sans-serif' },
+  { label: 'Arial / Arimo (Tegas)', value: '"Arimo", Arial, Helvetica, sans-serif' }
+];
+
+const ORDINAL_ID = [
+  '',
+  'Pertama',
+  'Kedua',
+  'Ketiga',
+  'Keempat',
+  'Kelima',
+  'Keenam',
+  'Ketujuh',
+  'Kedelapan',
+  'Kesembilan',
+  'Kesepuluh'
+];
+
+function getRankText(rank: number): string {
+  if (rank <= 0) return 'Peringkat Pertama';
+  if (rank < ORDINAL_ID.length) return `Peringkat ${ORDINAL_ID[rank]}`;
+  return `Peringkat Ke-${rank}`;
+}
+
+/**
+ * Ornamen Sudut Geometri Navy + Oranye + Slate Biru
+ * Didesain presisi vektor agar tajam di layar dan saat dicetak A4 Landscape
+ */
+const CertificateCornerOrnament: React.FC<{ position: 'top-left' | 'bottom-right' }> = ({ position }) => {
+  const isBottomRight = position === 'bottom-right';
+  return (
+    <svg
+      viewBox="0 0 260 220"
+      className={`pointer-events-none select-none absolute z-20 w-[148px] h-[125px] ${
+        isBottomRight ? 'bottom-[-3px] right-[-3px] rotate-180' : 'top-[-3px] left-[-3px]'
+      }`}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <linearGradient id={`navySq-${position}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#3c6696" />
+          <stop offset="50%" stopColor="#264b73" />
+          <stop offset="100%" stopColor="#142b47" />
+        </linearGradient>
+        <linearGradient id={`orangeSq-${position}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#ff9429" />
+          <stop offset="55%" stopColor="#f97316" />
+          <stop offset="100%" stopColor="#c2410c" />
+        </linearGradient>
+        <linearGradient id={`slateSq-${position}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4f7cac" />
+          <stop offset="100%" stopColor="#264b73" />
+        </linearGradient>
+        <filter id={`drop-${position}`} x="-10%" y="-10%" width="130%" height="130%">
+          <feDropShadow dx="2" dy="2" stdDeviation="2" floodColor="#000000" floodOpacity="0.32" />
+        </filter>
+      </defs>
+
+      {/* Bar Horizontal Atas: Navy tapered + Orange garis tipis */}
+      <polygon points="56,14 196,14 226,32 56,32" fill="#2d5580" />
+      <polygon points="56,33 230,33 244,39 56,39" fill="#f97316" />
+
+      {/* Bar Vertikal Kiri: Navy tapered + Orange garis tipis */}
+      <polygon points="14,56 32,56 32,202 14,172" fill="#2d5580" />
+      <polygon points="33,56 39,56 39,214 33,200" fill="#f97316" />
+
+      {/* 3 Kotak 3D Bertumpuk di Sudut */}
+      <g filter={`url(#drop-${position})`}>
+        {/* Kotak Besar Navy */}
+        <rect x="4" y="4" width="58" height="58" fill={`url(#navySq-${position})`} stroke="#0f233a" strokeWidth="2.5" />
+        <polyline points="7,60 7,7 60,7" stroke="#5b87b8" strokeWidth="2" fill="none" />
+
+        {/* Kotak Sedang Oranye */}
+        <rect x="34" y="34" width="38" height="38" fill={`url(#orangeSq-${position})`} stroke="#9a3412" strokeWidth="2" />
+        <polyline points="36,70 36,36 70,36" stroke="#fdba74" strokeWidth="1.5" fill="none" />
+
+        {/* Kotak Kecil Slate Biru */}
+        <rect x="54" y="54" width="26" height="26" fill={`url(#slateSq-${position})`} stroke="#1e3a5f" strokeWidth="1.8" />
+        <polyline points="56,78 56,56 78,56" stroke="#93c5fd" strokeWidth="1.2" fill="none" />
+      </g>
+    </svg>
+  );
+};
+
+/**
+ * Ilustrasi Trofi Emas 3D (Figur Emas Mengangkat Piala)
+ */
+const GoldTrophyIllustration: React.FC = () => (
+  <svg
+    viewBox="0 0 140 150"
+    className="w-24 h-26 sm:w-28 sm:h-30 mx-auto drop-shadow-[0_4px_6px_rgba(161,98,7,0.28)] select-none"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <defs>
+      <radialGradient id="goldHead" cx="38%" cy="32%" r="68%">
+        <stop offset="0%" stopColor="#fff7cc" />
+        <stop offset="40%" stopColor="#facc15" />
+        <stop offset="80%" stopColor="#ca8a04" />
+        <stop offset="100%" stopColor="#854d0e" />
+      </radialGradient>
+      <linearGradient id="goldBody" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#fef08a" />
+        <stop offset="45%" stopColor="#eab308" />
+        <stop offset="100%" stopColor="#92400e" />
+      </linearGradient>
+      <linearGradient id="cupGold" x1="15%" y1="0%" x2="85%" y2="100%">
+        <stop offset="0%" stopColor="#fffbeb" />
+        <stop offset="30%" stopColor="#fde047" />
+        <stop offset="65%" stopColor="#d97706" />
+        <stop offset="100%" stopColor="#78350f" />
+      </linearGradient>
+    </defs>
+
+    {/* Bayangan lembut di bawah kaki */}
+    <ellipse cx="70" cy="142" rx="34" ry="5" fill="#d97706" opacity="0.18" />
+
+    {/* Kepala Figur Emas */}
+    <circle cx="46" cy="48" r="19" fill="url(#goldHead)" />
+
+    {/* Tubuh & Kaki Figur Emas (pose melompat gembira) */}
+    <path
+      d="M52 67 C63 72 68 88 64 102 C60 113 55 123 64 134 C66 137 62 140 58 136 C48 126 48 112 52 99 C48 86 43 75 52 67 Z"
+      fill="url(#goldBody)"
+    />
+    <path
+      d="M57 96 C68 94 79 102 82 115 C83 119 78 120 75 116 C72 108 65 104 58 104 Z"
+      fill="url(#goldBody)"
+    />
+
+    {/* Lengan kiri & kanan mengangkat piala */}
+    <path
+      d="M55 71 C64 60 72 51 77 45 C80 42 84 46 80 51 C74 59 66 69 59 77 Z"
+      fill="url(#goldBody)"
+    />
+    <path
+      d="M60 78 C71 78 82 74 88 67 C91 64 94 69 90 73 C82 81 71 86 58 84 Z"
+      fill="url(#goldBody)"
+    />
+
+    {/* Gagang Piala Kiri & Kanan */}
+    <path
+      d="M74 26 C61 26 58 43 68 50 C71 52 75 49 72 46 C66 42 66 32 74 32 Z"
+      fill="url(#goldBody)"
+    />
+    <path
+      d="M111 26 C124 26 127 43 117 50 C114 52 110 49 113 46 C119 42 119 32 111 32 Z"
+      fill="url(#goldBody)"
+    />
+
+    {/* Mangkuk Piala Utama */}
+    <path
+      d="M72 22 L113 22 C112 46 104 61 92.5 64 C81 61 73 46 72 22 Z"
+      fill="url(#cupGold)"
+      stroke="#b45309"
+      strokeWidth="1"
+    />
+    {/* Bibir Atas Piala */}
+    <ellipse cx="92.5" cy="22" rx="20.5" ry="4.5" fill="#fef08a" stroke="#b45309" strokeWidth="1" />
+    <ellipse cx="92.5" cy="22" rx="16.5" ry="2.8" fill="#a16207" />
+
+    {/* Tangkai & Alas Piala */}
+    <rect x="89" y="63" width="7" height="14" rx="2" fill="url(#cupGold)" />
+    <path d="M80 77 L105 77 L108 84 L77 84 Z" fill="url(#cupGold)" stroke="#92400e" strokeWidth="0.8" />
+    <rect x="74" y="84" width="37" height="7" rx="1.5" fill="url(#goldBody)" stroke="#78350f" strokeWidth="0.8" />
+
+    {/* Kilau Cahaya pada Piala */}
+    <ellipse cx="83" cy="35" rx="3" ry="8" fill="#ffffff" opacity="0.45" transform="rotate(-12 83 35)" />
+  </svg>
+);
 
 export const PiagamSection: React.FC = () => {
   const appContext = useApp();
   const {
     db,
     selectedKelas,
-    setSelectedKelas,
     selectedSemester,
-    setSelectedSemester,
     filteredStudent,
+    printTargetStudentId,
+    setPrintTargetStudentId,
     updateSekolah,
     setActiveMenu,
     showSaveNotification
   } = appContext;
 
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const studentsInClass = db.siswa.filter(
     (s) => s.kelas === selectedKelas && s.statusSiswa === 'Aktif'
   );
 
-  // Hitung rata-rata nilai tiap siswa untuk menentukan ranking
+  // Hitung rata-rata nilai tiap siswa untuk menentukan ranking kelas
   const studentAverages = studentsInClass.map((s) => {
     const scores = db.nilaiAkademik.filter(
-      (n) => matchesStudentScore(n, s) && n.kelas === selectedKelas && n.semester === selectedSemester && n.nilaiAkhir > 0
+      (n) =>
+        matchesStudentScore(n, s) &&
+        n.kelas === selectedKelas &&
+        n.semester === selectedSemester &&
+        n.nilaiAkhir > 0
     );
     const total = scores.reduce((acc, curr) => acc + curr.nilaiAkhir, 0);
     const avg = scores.length > 0 ? total / scores.length : 0;
@@ -114,656 +302,1012 @@ export const PiagamSection: React.FC = () => {
     };
   });
 
-  // Urutkan siswa dari ranking 1 ke bawah
   const rankedStudents = [...studentAverages].sort((a, b) => b.avg - a.avg);
 
-  const [selectedStudentNisn, setSelectedStudentNisn] = useState<string>(() => {
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(() => {
+    if (filteredStudent && studentsInClass.some((s) => s.idSiswa === filteredStudent.idSiswa)) {
+      return filteredStudent.idSiswa;
+    }
+    if (printTargetStudentId && studentsInClass.some((s) => s.idSiswa === printTargetStudentId)) {
+      return printTargetStudentId;
+    }
     return rankedStudents[0]?.student.idSiswa || studentsInClass[0]?.idSiswa || '';
   });
 
   useEffect(() => {
     if (filteredStudent && studentsInClass.some((s) => s.idSiswa === filteredStudent.idSiswa)) {
-      setSelectedStudentNisn(filteredStudent.idSiswa);
+      setSelectedStudentId(filteredStudent.idSiswa);
+      if (printTargetStudentId !== filteredStudent.idSiswa) {
+        setPrintTargetStudentId(filteredStudent.idSiswa);
+      }
       return;
     }
-    const existsInClass = studentsInClass.some((s) => s.idSiswa === selectedStudentNisn);
-    if (!existsInClass) {
-      setSelectedStudentNisn(rankedStudents[0]?.student.idSiswa || studentsInClass[0]?.idSiswa || '');
+    if (printTargetStudentId && studentsInClass.some((s) => s.idSiswa === printTargetStudentId)) {
+      setSelectedStudentId(printTargetStudentId);
+      return;
     }
-  }, [db.siswa, selectedKelas, filteredStudent]);
+    const exists = studentsInClass.some((s) => s.idSiswa === selectedStudentId);
+    if (!exists) {
+      setSelectedStudentId(rankedStudents[0]?.student.idSiswa || studentsInClass[0]?.idSiswa || '');
+    }
+  }, [db.siswa, selectedKelas, filteredStudent, printTargetStudentId]);
 
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('juara1');
-  const [theme, setTheme] = useState<CertificateTheme>('gold');
-  const [showLogos, setShowLogos] = useState(true);
-  const [showWatermark, setShowWatermark] = useState(true);
-  const [nomorPiagam, setNomorPiagam] = useState('421.2/012/SDN-BL/PIAGAM/2026');
-  const [customTitle, setCustomTitle] = useState('JUARA I (PERINGKAT PERTAMA)');
-  const [customDescription, setCustomDescription] = useState(
-    'Atas prestasi luar biasa meraih Peringkat I (Pertama) dalam pencapaian akademik dan ketuntasan belajar dengan nilai rata-rata tertinggi.'
+  const currentIndex = Math.max(
+    0,
+    rankedStudents.findIndex((r) => r.student.idSiswa === selectedStudentId)
   );
-  const [tanggalPiagam, setTanggalPiagam] = useState(db.sekolah.tanggalRapor || '23 Desember 2026');
-  const [tempatPiagam, setTempatPiagam] = useState(db.sekolah.tempatRapor || 'Balil');
-
-  const currentRanked = rankedStudents.find((r) => r.student.idSiswa === selectedStudentNisn);
+  const currentRankNumber = rankedStudents.length > 0 ? currentIndex + 1 : 1;
+  const currentRanked = rankedStudents[currentIndex];
   const currentStudent = currentRanked?.student || studentsInClass[0] || db.siswa[0];
-  const currentRank = rankedStudents.findIndex((r) => r.student.idSiswa === currentStudent?.idSiswa) + 1;
-  const presetSelected = AWARD_PRESETS.find((p) => p.id === selectedPresetId);
 
-  const handleSelectPreset = (preset: AwardOption) => {
+  const paperStageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidthPx, setStageWidthPx] = useState<number>(0);
+
+  useEffect(() => {
+    const el = paperStageRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) setStageWidthPx(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(() => updateWidth());
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  const landscapePxWidth = 297 * (96 / 25.4);
+  const fitZoom =
+    stageWidthPx > 0
+      ? Math.min(1.06, Math.max(0.36, (stageWidthPx - 20) / landscapePxWidth))
+      : 1;
+
+  // Mode Protect / Unprotect (saat Unprotect, KOP & teks piagam bisa diedit manual langsung)
+  const [isProtected, setIsProtected] = useState<boolean>(true);
+  const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [isToolbarCompact, setIsToolbarCompact] = useState<boolean>(true);
+  const [showExtraMetaBar, setShowExtraMetaBar] = useState<boolean>(false);
+  const [showGuideBox, setShowGuideBox] = useState<boolean>(false);
+
+  // KOP & Teks Piagam yang dapat diedit manual saat Unprotect
+  const defaultKop1 = db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN';
+  const defaultKop2 =
+    db.sekolah.namaInstansi && db.sekolah.namaSekolah
+      ? `${db.sekolah.namaInstansi} • ${db.sekolah.namaSekolah}`
+      : db.sekolah.namaInstansi || 'KOORDINATOR WILAYAH DIKPORA KECAMATAN';
+  const defaultKopTlp = db.sekolah.alamat
+    ? `Alamat: ${db.sekolah.alamat}${db.sekolah.telepon ? ` • Tlp. ${db.sekolah.telepon}` : ''}`
+    : db.sekolah.telepon
+    ? `Tlp. ${db.sekolah.telepon}`
+    : 'Tlp';
+
+  const [kopLine1, setKopLine1] = useState<string>(defaultKop1);
+  const [kopLine2, setKopLine2] = useState<string>(defaultKop2);
+  const [kopTlp, setKopTlp] = useState<string>(defaultKopTlp);
+  const [titleText, setTitleText] = useState<string>('Piagam Penghargaan');
+  const [diberikanKepadaText, setDiberikanKepadaText] = useState<string>('Diberikan Kepada');
+  const [customRecipientName, setCustomRecipientName] = useState<string>('');
+  const [sebagaiText, setSebagaiText] = useState<string>('Sebagai');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('peringkat_otomatis');
+  const [customRankLabel, setCustomRankLabel] = useState<string>('');
+  const [verseLine1, setVerseLine1] = useState<string>(
+    'Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan'
+  );
+  const [verseLine2, setVerseLine2] = useState<string>('Di Masa Yang Akan Datang');
+
+  // Pengaturan Font, Logo, & Tanda Tangan Kanan
+  const [certificateFont, setCertificateFont] = useState<string>(FONT_OPTIONS[0].value);
+  const [fontScale, setFontScale] = useState<number>(100);
+  const [piagamLogoSize, setPiagamLogoSize] = useState<number>(72);
+  const [showLeftLogo, setShowLeftLogo] = useState<boolean>(true);
+  const [showRightLogo, setShowRightLogo] = useState<boolean>(true);
+  const [showStudentSubInfo, setShowStudentSubInfo] = useState<boolean>(true);
+
+  const [tempatTanggalInput, setTempatTanggalInput] = useState<string>(
+    db.sekolah.tempatTanggalRapor ||
+      (db.sekolah.tempatRapor && db.sekolah.tanggalRapor
+        ? `${db.sekolah.tempatRapor}, ${db.sekolah.tanggalRapor}`
+        : db.sekolah.tanggalRapor || '')
+  );
+  const [pengesahanOleh, setPengesahanOleh] = useState<string>('Kepala Sekolah');
+
+  useEffect(() => {
+    if (db.sekolah.tempatTanggalRapor) {
+      setTempatTanggalInput(db.sekolah.tempatTanggalRapor);
+    }
+  }, [db.sekolah.tempatTanggalRapor]);
+
+  const displayedRecipientName =
+    customRecipientName.trim().length > 0
+      ? customRecipientName
+      : currentStudent?.namaSiswa || '';
+
+  const displayedRankLabel =
+    customRankLabel.trim().length > 0
+      ? customRankLabel
+      : getRankText(currentRankNumber);
+
+  const handleSelectRankIndex = (nextOneBasedIndex: number) => {
+    if (rankedStudents.length === 0) return;
+    const bounded = Math.max(1, Math.min(rankedStudents.length, nextOneBasedIndex));
+    const target = rankedStudents[bounded - 1];
+    if (target) {
+      setSelectedStudentId(target.student.idSiswa);
+      setPrintTargetStudentId(target.student.idSiswa);
+      setCustomRecipientName('');
+      if (selectedPresetId === 'peringkat_otomatis') {
+        setCustomRankLabel('');
+      }
+    }
+  };
+
+  const handleTempatTanggalChange = (val: string) => {
+    setTempatTanggalInput(val);
+    updateSekolah({
+      ...db.sekolah,
+      tempatTanggalRapor: val
+    });
+  };
+
+  const handleUploadLogoKanan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, sizeKb } = await compressLogoImageFile(file);
+      updateSekolah({
+        ...db.sekolah,
+        logoKananUrl: dataUrl
+      });
+      showSaveNotification(`Logo Kanan (Tut Wuri) berhasil diganti (${sizeKb} KB)!`);
+    } catch {
+      showSaveNotification('Gagal memproses file gambar logo.');
+    }
+    e.target.value = '';
+  };
+
+  const handleUploadLogoKiri = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, sizeKb } = await compressLogoImageFile(file);
+      updateSekolah({
+        ...db.sekolah,
+        logoKiriUrl: dataUrl
+      });
+      showSaveNotification(`Logo Kiri (Pemda / Kabupaten) berhasil diganti (${sizeKb} KB)!`);
+    } catch {
+      showSaveNotification('Gagal memproses file gambar logo.');
+    }
+    e.target.value = '';
+  };
+
+  const handleSelectPreset = (preset: AwardPreset) => {
     setSelectedPresetId(preset.id);
-    setCustomTitle(preset.title);
-    setCustomDescription(preset.defaultDescription);
-
-    // Otomatis pilih siswa jika memilih juara 1, 2, 3
+    setCustomRankLabel(preset.rankTitle);
+    setVerseLine1(preset.verseLine1);
+    setVerseLine2(preset.verseLine2);
     if (preset.id === 'juara1' && rankedStudents[0]) {
-      setSelectedStudentNisn(rankedStudents[0].student.idSiswa);
+      handleSelectRankIndex(1);
     } else if (preset.id === 'juara2' && rankedStudents[1]) {
-      setSelectedStudentNisn(rankedStudents[1].student.idSiswa);
+      handleSelectRankIndex(2);
     } else if (preset.id === 'juara3' && rankedStudents[2]) {
-      setSelectedStudentNisn(rankedStudents[2].student.idSiswa);
+      handleSelectRankIndex(3);
     }
   };
 
-  const handleUploadLogoKiri = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        updateSekolah({
-          ...db.sekolah,
-          logoKiriUrl: result
-        });
-        showSaveNotification('Logo Kabupaten berhasil diunggah & terhubung ke Piagam!');
-      };
-      reader.readAsDataURL(file);
-    }
+  const handleResetKopFromSchool = () => {
+    setKopLine1(defaultKop1);
+    setKopLine2(defaultKop2);
+    setKopTlp(defaultKopTlp);
+    setCustomRecipientName('');
+    setCustomRankLabel('');
+    setSelectedPresetId('peringkat_otomatis');
+    showSaveNotification('KOP & teks piagam disinkronkan ulang dengan Identitas Sekolah!');
   };
 
-  const handleUploadLogoKanan = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        updateSekolah({
-          ...db.sekolah,
-          logoKananUrl: result
-        });
-        showSaveNotification('Logo Tut Wuri Handayani berhasil diunggah & terhubung ke Piagam!');
-      };
-      reader.readAsDataURL(file);
-    }
+  const handleExportExcel = () => {
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: `${titleText || 'PIAGAM PENGHARGAAN'} - ${displayedRecipientName || '-'}`,
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • NISN: ${currentStudent?.nisn || '-'} • Kelas: ${selectedKelas}`,
+      headers: ['NO', 'KOMPONEN PIAGAM', 'ISI / KETERANGAN'],
+      rows: [
+        [1, 'Pemerintah Daerah', kopLine1],
+        [2, 'Instansi / Sekolah', kopLine2],
+        [3, 'Alamat / Kontak', kopTlp],
+        [4, 'Judul Piagam', titleText],
+        [5, 'Diberikan Kepada', displayedRecipientName || '-'],
+        [6, 'NISN / Kelas', `${currentStudent?.nisn || '-'} / Kelas ${selectedKelas}`],
+        [7, 'Predikat / Keterangan', `${sebagaiText} ${displayedRankLabel}`.trim()],
+        [8, 'Kutipan Ayat / Motivasi', `${verseLine1} ${verseLine2}`.trim()],
+        [9, `Mengetahui (${pengesahanOleh})`, `${db.sekolah.namaKepalaSekolah || '-'} (NIP. ${db.sekolah.nipKepalaSekolah || '-'})`],
+        [10, tempatTanggalInput || 'Tempat & Tanggal', `Wali Kelas: ${db.sekolah.waliKelas || '-'} (NIP. ${db.sekolah.nipWaliKelas || '-'})`]
+      ],
+      customColWidths: [{ wch: 7 }, { wch: 28 }, { wch: 62 }]
+    });
+    appendStyledSheet(wb, ws, 'Piagam');
+    saveStyledWorkbook(wb, `piagam-${displayedRecipientName || 'siswa'}.xlsx`);
+    showSaveNotification('Data Piagam berhasil diekspor ke Excel!');
   };
 
   const handlePrint = () => {
     window.print();
   };
 
-  // Theme styles
-  const getThemeStyles = () => {
-    switch (theme) {
-      case 'navy':
-        return {
-          borderOuter: 'border-blue-900',
-          borderInner: 'border-blue-800',
-          bgHeader: 'from-slate-900 to-blue-950',
-          accentText: 'text-blue-900',
-          badgeBg: 'bg-blue-900 text-white border-blue-700',
-          cornerColor: '#1e3a8a',
-          ribbonColor: '#1e40af',
-          dividerColor: '#1e3a8a'
-        };
-      case 'emerald':
-        return {
-          borderOuter: 'border-emerald-800',
-          borderInner: 'border-emerald-700',
-          bgHeader: 'from-emerald-950 to-teal-950',
-          accentText: 'text-emerald-900',
-          badgeBg: 'bg-emerald-900 text-white border-emerald-700',
-          cornerColor: '#065f46',
-          ribbonColor: '#047857',
-          dividerColor: '#047857'
-        };
-      case 'gold':
-      default:
-        return {
-          borderOuter: 'border-amber-700',
-          borderInner: 'border-amber-600',
-          bgHeader: 'from-amber-950 to-yellow-950',
-          accentText: 'text-amber-900',
-          badgeBg: 'bg-gradient-to-r from-amber-600 to-yellow-600 text-white border-amber-400',
-          cornerColor: '#b45309',
-          ribbonColor: '#d97706',
-          dividerColor: '#d97706'
-        };
-    }
-  };
-
-  const styles = getThemeStyles();
-
   return (
-    <div className="space-y-6">
-      {/* Control Panel (Hidden on print) */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-6 no-print">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-amber-50 text-amber-700 rounded-xl border border-amber-100">
-              <Medal size={28} />
-            </div>
-            <div>
-              <span className="text-[11px] font-bold tracking-wider uppercase text-amber-700">
-                Apresiasi & Prestasi Siswa
-              </span>
-              <h2 className="text-xl font-bold text-slate-800">Cetak Piagam Penghargaan Siswa</h2>
-              <p className="text-xs text-slate-500">
-                Sertifikat resmi penghargaan juara kelas, profil pelajar pancasila, dan apresiasi peserta didik SD Negeri Balil.
-              </p>
-            </div>
-          </div>
+    <div className="bg-[#00d8f0] min-h-[calc(100vh-5rem)] p-2 sm:p-3 rounded-xl print:bg-white print:p-0 space-y-2.5">
+      {/* Aturan Cetak A4 Landscape */}
+      <style>{`
+        @media print {
+          @page {
+            size: A4 landscape;
+            margin: 5mm;
+          }
+          .piagam-printable-area {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-height: 194mm !important;
+            zoom: 1 !important;
+            transform: none !important;
+            box-shadow: none !important;
+            margin: 0 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+        }
+      `}</style>
 
-          <div className="flex items-center gap-2">
+      {/* PANEL KONTROL RAMPING DI ATAS KERTAS (TIDAK MENGHALANGI / MEPELET PIAGAM) */}
+      <div className="bg-slate-950/95 border border-sky-400/60 rounded-xl px-2.5 py-1.5 shadow-md text-white no-print print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          {/* Kiri: Home + Peringkat & Pilih Siswa */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
-              onClick={handlePrint}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
+              type="button"
+              onClick={() => setActiveMenu('dashboard')}
+              title="Kembali ke Menu Utama"
+              className="w-7 h-7 rounded-lg bg-[#1d4ed8] hover:bg-[#2563eb] border border-sky-400/70 flex items-center justify-center text-white cursor-pointer shrink-0 transition-transform active:scale-95"
             >
-              <Printer size={16} /> Cetak Piagam (A4 Landscape)
+              <Home size={14} />
             </button>
-          </div>
-        </div>
 
-        {/* BARIS TOMBOL AKSI LENGKAP PIAGAM DI SAMPING / DI ATAS INPUT */}
-        <StandardActionToolbar
-          title="Aksi Piagam Penghargaan"
-          badge={currentStudent?.namaSiswa || 'Siswa Terpilih'}
-          onSave={() => showSaveNotification('Pengaturan Piagam Penghargaan berhasil disimpan!')}
-          saveLabel="Simpan Piagam"
-          onUpdate={() => showSaveNotification('Tampilan Piagam Penghargaan diperbarui!')}
-          updateLabel="Update Piagam"
-          onEdit={() => {}}
-          editLabel="Edit Kustomisasi"
-          onCancel={() => {
-            setCustomTitle(presetSelected?.title || 'JUARA I (PERINGKAT PERTAMA)');
-            setCustomDescription(presetSelected?.defaultDescription || '');
-          }}
-          cancelLabel="Batal / Reset Teks"
-          onDelete={() => {
-            setCustomTitle('');
-            setCustomDescription('');
-          }}
-          deleteLabel="Bersihkan Teks"
-          onImport={async (file) => {
-            try {
-              const res = await parseAndImportTemplate(file, 'template_piagam', appContext);
-              if (res.success) {
-                showSaveNotification(res.message);
-              } else {
-                alert(res.message);
-              }
-            } catch (err: any) {
-              alert('Gagal mengimpor file piagam: ' + (err?.message || 'Format tidak valid'));
-            }
-          }}
-          importLabel="Impor Data"
-          onExport={() => {
-            const wb = XLSX.utils.book_new();
-            const data: (string | number)[][] = [
-              [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-              [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-              [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-              ['PIAGAM PENGHARGAAN SISWA'],
-              [`Nomor: ${nomorPiagam}`],
-              [`Nama Siswa: ${currentStudent?.namaSiswa || '-'} • NISN: ${currentStudent?.nisn || '-'}`],
-              [`Gelar / Judul: ${customTitle}`],
-              [`Deskripsi: ${customDescription}`]
-            ];
-            const ws = XLSX.utils.aoa_to_sheet(data);
-            XLSX.utils.book_append_sheet(wb, ws, 'Piagam');
-            XLSX.writeFile(wb, `piagam-${currentStudent?.namaSiswa || 'siswa'}.xlsx`);
-          }}
-          exportLabel="Expor Excel (.xlsx)"
-          onUpload={(file) => showSaveNotification(`File lampiran "${file.name}" berhasil diunggah!`)}
-          uploadLabel="Upload Lampiran"
-          onClear={() => {
-            setCustomTitle('');
-            setCustomDescription('');
-          }}
-          clearLabel="Bersihkan Formulir"
-          onPrint={handlePrint}
-          templateLabel="Template Piagam"
-        />
-
-        {/* LOGO RESMI TERHUBUNG (LOGO KAB & TUT WURI HANDAYANI) */}
-        <div className="p-4 rounded-xl bg-gradient-to-r from-amber-50/70 via-indigo-50/40 to-emerald-50/70 border border-amber-200 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-amber-200/80">
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={18} className="text-amber-700" />
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Logo Resmi Terhubung: Logo Pemda Kabupaten & Tut Wuri Handayani
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showLogos}
-                  onChange={(e) => setShowLogos(e.target.checked)}
-                  className="rounded text-amber-600 focus:ring-amber-500"
-                />
-                <span>Tampilkan Kedua Logo di Piagam</span>
-              </label>
+            <div className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-lg overflow-hidden h-7">
               <button
                 type="button"
-                onClick={() => setActiveMenu('identitas_sekolah')}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 cursor-pointer shadow-2xs"
+                onClick={() => handleSelectRankIndex(currentRankNumber - 1)}
+                disabled={currentRankNumber <= 1}
+                title="Peringkat Sebelumnya"
+                className="px-1.5 h-full hover:bg-slate-800 disabled:opacity-35 text-slate-200 cursor-pointer"
               >
-                <span>Atur di Menu Identitas Sekolah</span>
-                <ExternalLink size={12} />
+                <ChevronLeft size={13} />
+              </button>
+              <span className="px-1.5 text-[11px] font-black text-cyan-300 select-none">
+                #{currentRankNumber}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSelectRankIndex(currentRankNumber + 1)}
+                disabled={currentRankNumber >= rankedStudents.length}
+                title="Peringkat Berikutnya"
+                className="px-1.5 h-full hover:bg-slate-800 disabled:opacity-35 text-slate-200 cursor-pointer"
+              >
+                <ChevronRight size={13} />
               </button>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            {/* Kartu Logo Kabupaten */}
-            <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
-              <div className="w-14 h-14 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center p-1 shrink-0 overflow-hidden">
-                <LogoKabupaten url={db.sekolah.logoKiriUrl} size={50} className="w-12 h-12" />
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">Logo Kabupaten (Kiri)</span>
-                  {db.sekolah.logoKiriUrl ? (
-                    <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-1">
-                      <Check size={10} /> Foto Terpasang
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-indigo-700 font-bold bg-indigo-50 px-1.5 py-0.5 rounded">
-                      Lambang Default Pemda
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] text-slate-500 line-clamp-1 mt-0.5">
-                  {db.sekolah.namaPemerintah || 'Pemerintah Kabupaten Pegunungan Bintang'}
-                </p>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[10px] rounded-lg border border-indigo-200 cursor-pointer transition-colors">
-                    <Upload size={11} />
-                    <span>{db.sekolah.logoKiriUrl ? 'Ganti Logo Kab' : 'Upload Logo Kab'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleUploadLogoKiri}
-                      className="hidden"
-                    />
-                  </label>
-                  {db.sekolah.logoKiriUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateSekolah({ ...db.sekolah, logoKiriUrl: '' });
-                        showSaveNotification('Logo Kabupaten direset ke lambang default.');
-                      }}
-                      className="text-[10px] text-rose-600 hover:text-rose-800 font-medium cursor-pointer"
-                    >
-                      Reset Default
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Kartu Logo Tut Wuri Handayani */}
-            <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
-              <div className="w-14 h-14 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center p-1 shrink-0 overflow-hidden">
-                <LogoTutWuriHandayani url={db.sekolah.logoKananUrl} size={50} className="w-12 h-12" />
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">Logo Tut Wuri Handayani (Kanan)</span>
-                  {db.sekolah.logoKananUrl ? (
-                    <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-1">
-                      <Check size={10} /> Foto Terpasang
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-cyan-700 font-bold bg-cyan-50 px-1.5 py-0.5 rounded">
-                      Lambang Resmi Kemdikbud
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] text-slate-500 line-clamp-1 mt-0.5">
-                  Kementerian Pendidikan / Tut Wuri Handayani
-                </p>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 font-bold text-[10px] rounded-lg border border-cyan-200 cursor-pointer transition-colors">
-                    <Upload size={11} />
-                    <span>{db.sekolah.logoKananUrl ? 'Ganti Tut Wuri' : 'Upload Tut Wuri'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleUploadLogoKanan}
-                      className="hidden"
-                    />
-                  </label>
-                  {db.sekolah.logoKananUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateSekolah({ ...db.sekolah, logoKananUrl: '' });
-                        showSaveNotification('Logo Tut Wuri Handayani direset ke lambang resmi.');
-                      }}
-                      className="text-[10px] text-rose-600 hover:text-rose-800 font-medium cursor-pointer"
-                    >
-                      Reset Default
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Presets */}
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-2">Pilih Jenis Penghargaan / Kategori:</label>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-            {AWARD_PRESETS.map((p) => {
-              const isSelected = selectedPresetId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => handleSelectPreset(p)}
-                  className={`p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-amber-500 bg-amber-50 text-amber-900 shadow-xs font-bold'
-                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <div className="text-base mb-1">{p.icon}</div>
-                  <div className="text-[11px] font-extrabold truncate">{p.badge}</div>
-                  <div className="text-[9px] text-slate-500 line-clamp-1">{p.title}</div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Customization Inputs */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
-          {/* Siswa Selector */}
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Pilih Siswa Penerima *</label>
             <select
-              value={selectedStudentNisn}
-              onChange={(e) => setSelectedStudentNisn(e.target.value)}
-              className="w-full px-3 py-2 border rounded-xl font-bold bg-white text-slate-800"
+              value={currentStudent?.idSiswa || ''}
+              onChange={(e) => {
+                const idx = rankedStudents.findIndex((r) => r.student.idSiswa === e.target.value);
+                if (idx >= 0) handleSelectRankIndex(idx + 1);
+              }}
+              className="h-7 px-2 rounded-lg border border-slate-600 bg-white text-[11px] font-bold text-slate-900 max-w-[195px] focus:outline-none"
+              title="Pilih Siswa Penerima Piagam"
             >
               {rankedStudents.map((r, idx) => (
                 <option key={r.student.idSiswa} value={r.student.idSiswa}>
-                  Peringkat #{idx + 1}: {r.student.namaSiswa} (Rata-rata: {r.avg})
+                  #{idx + 1} - {r.student.namaSiswa} ({r.avg})
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Nomor Piagam */}
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Nomor Piagam</label>
-            <input
-              type="text"
-              value={nomorPiagam}
-              onChange={(e) => setNomorPiagam(e.target.value)}
-              className="w-full px-3 py-2 border rounded-xl font-mono text-slate-800"
-            />
-          </div>
+          {/* Kanan: Aksi Ramping Atur Halaman, Edit/Kunci, Tanggal, Cetak */}
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isProtected;
+                setIsProtected(next);
+                showSaveNotification(
+                  next
+                    ? 'Mode Kunci aktif: Teks Piagam siap dicetak.'
+                    : 'Mode Edit aktif: Klik langsung Kop atau teks di piagam untuk mengubah.'
+                );
+              }}
+              className={`h-7 px-2 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                isProtected
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/70'
+                  : 'bg-amber-300 hover:bg-amber-200 text-slate-950 border-amber-400'
+              }`}
+              title={isProtected ? 'Klik untuk membuka edit teks langsung di Piagam' : 'Klik untuk mengunci teks Piagam'}
+            >
+              {isProtected ? <Lock size={12} /> : <Unlock size={12} />}
+              <span>{isProtected ? 'Kunci' : 'Edit Teks'}</span>
+            </button>
 
-          {/* Tema Desain */}
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Tema Bingkai Piagam</label>
-            <div className="flex items-center gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setTheme('gold')}
-                className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                  theme === 'gold' ? 'bg-amber-100 border-amber-600 text-amber-950' : 'border-slate-200 text-slate-600'
-                }`}
-              >
-                🌟 Emas
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('navy')}
-                className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                  theme === 'navy' ? 'bg-blue-100 border-blue-600 text-blue-950' : 'border-slate-200 text-slate-600'
-                }`}
-              >
-                🏛️ Biru Navy
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('emerald')}
-                className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                  theme === 'emerald' ? 'bg-emerald-100 border-emerald-600 text-emerald-950' : 'border-slate-200 text-slate-600'
-                }`}
-              >
-                🌲 Zamrud
-              </button>
-            </div>
-          </div>
+            <button
+              type="button"
+              onClick={() => setShowSettingsModal(true)}
+              className="h-7 px-2.5 rounded-lg bg-[#00e5ff] hover:bg-[#5ceeff] text-slate-950 font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+              title="Atur Halaman, Logo, Ukuran Huruf & Kategori Piagam"
+            >
+              <SlidersHorizontal size={12} />
+              <span>Atur Halaman</span>
+            </button>
 
-          {/* Tanggal & Tempat */}
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Tempat & Tanggal Penetapan</label>
-            <div className="grid grid-cols-2 gap-1.5">
-              <input
-                type="text"
-                value={tempatPiagam}
-                onChange={(e) => setTempatPiagam(e.target.value)}
-                placeholder="Balil"
-                className="w-full px-2.5 py-2 border rounded-xl text-slate-800"
-              />
-              <input
-                type="text"
-                value={tanggalPiagam}
-                onChange={(e) => setTanggalPiagam(e.target.value)}
-                placeholder="23 Des 2026"
-                className="w-full px-2.5 py-2 border rounded-xl text-slate-800"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Judul & Deskripsi Kustom */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Judul Piagam / Penghargaan</label>
-            <input
-              type="text"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              className="w-full px-3 py-2 border rounded-xl font-bold text-slate-900"
-            />
-          </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Deskripsi & Alasan Apresiasi</label>
-            <input
-              type="text"
-              value={customDescription}
-              onChange={(e) => setCustomDescription(e.target.value)}
-              className="w-full px-3 py-2 border rounded-xl text-slate-900"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* CERTIFICATE PRINTABLE CANVAS (LANDSCAPE A4) */}
-      <div className="bg-amber-50/20 p-2 sm:p-6 rounded-2xl overflow-x-auto flex justify-center">
-        <div
-          className={`w-[297mm] min-h-[205mm] max-w-full bg-white p-8 sm:p-10 shadow-2xl relative border-8 ${styles.borderOuter} rounded-sm printable-area text-slate-900 select-none`}
-          style={{ boxSizing: 'border-box' }}
-        >
-          {/* Subtle Watermark Tut Wuri Handayani in Center */}
-          {showWatermark && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.04]">
-              <LogoTutWuriHandayani url={db.sekolah.logoKananUrl} size={380} className="w-96 h-96" />
-            </div>
-          )}
-
-          {/* Ornate Double Inner Border */}
-          <div className={`w-full h-full border-2 ${styles.borderInner} p-6 sm:p-7 flex flex-col justify-between relative`}>
-            {/* Corner Decorative Accents */}
-            <div className="absolute top-1 left-1 w-6 h-6 border-t-4 border-l-4 border-amber-500"></div>
-            <div className="absolute top-1 right-1 w-6 h-6 border-t-4 border-r-4 border-amber-500"></div>
-            <div className="absolute bottom-1 left-1 w-6 h-6 border-b-4 border-l-4 border-amber-500"></div>
-            <div className="absolute bottom-1 right-1 w-6 h-6 border-b-4 border-r-4 border-amber-500"></div>
-
-            {/* HEADER KOP RESMI DENGAN LOGO KAB (KIRI) DAN LOGO TUT WURI HANDAYANI (KANAN) */}
-            <div className="flex items-center justify-between gap-4 pb-2 border-b border-amber-300/80">
-              {/* Logo Kiri: Logo Kabupaten Pemda */}
-              <div className="w-20 shrink-0 flex items-center justify-center">
-                {showLogos && (
-                  <LogoKabupaten
-                    url={db.sekolah.logoKiriUrl}
-                    size={76}
-                    className="w-16 h-16 sm:w-20 sm:h-20"
-                    label="Logo Kabupaten"
-                  />
-                )}
-              </div>
-
-              {/* Teks Lembaga Kop Piagam */}
-              <div className="flex-1 text-center">
-                <div className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.2em] text-slate-700">
-                  {db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
-                </div>
-                <div className="text-xs sm:text-sm font-bold uppercase tracking-[0.15em] text-slate-800 mt-0.5">
-                  {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN KEBUDAYAAN'}
-                </div>
-                <div className="text-base sm:text-xl font-black uppercase tracking-wider text-slate-900 mt-0.5">
-                  {db.sekolah.namaSekolah}
-                </div>
-                <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
-                  Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan}, Kab. {db.sekolah.kabupaten} • NPSN: {db.sekolah.npsn || '-'}
-                </div>
-                <div className="w-64 h-0.5 bg-gradient-to-r from-transparent via-amber-600 to-transparent mx-auto mt-1.5"></div>
-              </div>
-
-              {/* Logo Kanan: Tut Wuri Handayani / Kementerian */}
-              <div className="w-20 shrink-0 flex items-center justify-center">
-                {showLogos && (
-                  <LogoTutWuriHandayani
-                    url={db.sekolah.logoKananUrl}
-                    size={76}
-                    className="w-16 h-16 sm:w-20 sm:h-20"
-                    label="Logo Tut Wuri Handayani"
-                  />
-                )}
-              </div>
-            </div>
-
-            {/* Title Certificate */}
-            <div className="text-center my-3">
-              <h1
-                className="text-3xl sm:text-4xl font-serif font-black tracking-widest uppercase drop-shadow-xs"
-                style={{
-                  color: theme === 'navy' ? '#1e3a8a' : theme === 'emerald' ? '#065f46' : '#b45309',
-                  letterSpacing: '0.15em'
-                }}
-              >
-                PIAGAM PENGHARGAAN
-              </h1>
-              <p className="text-[11px] font-mono tracking-widest text-slate-600 mt-1 uppercase font-semibold">
-                NOMOR: {nomorPiagam}
-              </p>
-            </div>
-
-            {/* Body Certificate */}
-            <div className="text-center max-w-2xl mx-auto space-y-3 my-1">
-              <p className="text-xs sm:text-sm italic font-serif text-slate-600">
-                Diberikan dengan penuh rasa bangga dan apresiasi setinggi-tingginya kepada:
-              </p>
-
-              {/* Nama Siswa */}
-              <div className="py-1">
-                <div className="text-2xl sm:text-3xl font-serif font-bold tracking-wide text-slate-950 uppercase border-b-2 border-slate-900 inline-block px-8 pb-1">
-                  {currentStudent?.namaSiswa}
-                </div>
-                <div className="text-xs text-slate-600 font-mono mt-1.5 font-semibold">
-                  NISN: {currentStudent?.nisn || '-'} • NIS: {currentStudent?.nis || '-'} • Kelas {selectedKelas}
-                </div>
-              </div>
-
-              <p className="text-xs sm:text-sm text-slate-700">
-                Sebagai ungkapan penghargaan dan pengakuan atas keberhasilan meraih prestasi:
-              </p>
-
-              {/* Award Title Badge */}
-              <div className="my-1.5">
-                <span
-                  className={`inline-block px-6 py-2 rounded-full font-serif font-black text-sm sm:text-base tracking-wider uppercase shadow-md border-2 ${styles.badgeBg}`}
+            {!isToolbarCompact && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowExtraMetaBar((v) => !v)}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer ${
+                    showExtraMetaBar
+                      ? 'bg-sky-600 text-white border-sky-400'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
+                  }`}
+                  title="Ubah Tempat, Tanggal & Pengesahan Kepala Sekolah"
                 >
-                  ⭐ {customTitle} ⭐
-                </span>
+                  <CalendarDays size={12} />
+                  <span>Tanggal &amp; TTD</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowGuideBox((v) => !v)}
+                  className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center cursor-pointer ${
+                    showGuideBox
+                      ? 'bg-purple-600 text-white border-purple-400'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
+                  }`}
+                  title="Petunjuk Cetak Piagam"
+                  aria-label="Petunjuk Cetak Piagam"
+                >
+                  <HelpCircle size={13} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="h-7 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] border border-emerald-500/60 inline-flex items-center gap-1 cursor-pointer"
+                  title="Ekspor Data Piagam ke Excel"
+                >
+                  <Download size={12} />
+                  <span>Excel</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="h-7 px-2.5 rounded-lg bg-[#0066ff] hover:bg-[#1d4ed8] text-white font-bold text-[11px] border border-sky-400/70 inline-flex items-center gap-1 cursor-pointer"
+              title="Cetak Piagam A4 Landscape"
+            >
+              <Printer size={12} />
+              <span>Cetak A4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsToolbarCompact((v) => !v)}
+              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              title={isToolbarCompact ? 'Tampilkan tombol tambahan (Tanggal, Petunjuk, Excel)' : 'Rampingkan tombol aturan'}
+            >
+              {isToolbarCompact ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+              <span>{isToolbarCompact ? 'Lengkap' : 'Ramping'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-bar Ringkas: Tanggal & Pengesahan (hanya muncul bila dibuka) */}
+        {!isToolbarCompact && showExtraMetaBar && (
+          <div className="mt-1.5 pt-1.5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className="text-sky-300 font-semibold shrink-0 inline-flex items-center gap-1">
+                <CalendarDays size={12} /> Tempat &amp; Tgl:
+              </span>
+              <input
+                type="text"
+                value={tempatTanggalInput}
+                onChange={(e) => handleTempatTanggalChange(e.target.value)}
+                placeholder="Contoh: Balil, 23 Desember 2026"
+                className="flex-1 bg-white border border-sky-400 rounded px-2 py-0.5 text-xs font-semibold text-black focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sky-300 font-semibold shrink-0 inline-flex items-center gap-1">
+                <Stamp size={12} /> Pengesahan:
+              </span>
+              <input
+                type="text"
+                list="pengesahan-options"
+                value={pengesahanOleh}
+                onChange={(e) => setPengesahanOleh(e.target.value)}
+                placeholder="Kepala Sekolah"
+                className="flex-1 bg-white border border-sky-400 rounded px-2 py-0.5 text-xs font-semibold text-black focus:outline-none"
+              />
+              <datalist id="pengesahan-options">
+                <option value="Kepala Sekolah" />
+                <option value="Plt. Kepala Sekolah" />
+                <option value="Komite Sekolah" />
+              </datalist>
+            </div>
+          </div>
+        )}
+
+        {/* Popover/Panel Petunjuk Cetak (hanya muncul bila tombol ? diklik) */}
+        {!isToolbarCompact && showGuideBox && (
+          <div className="mt-1.5 bg-white text-slate-900 rounded-lg p-2.5 text-[11px] leading-snug border border-sky-300 flex items-start justify-between gap-3">
+            <div>
+              <span className="font-bold text-slate-950">Petunjuk Cetak Piagam: </span>
+              <span>
+                1. Gunakan kertas <strong>A4 Landscape (297x210mm)</strong> · 2. Klik <strong>Edit Teks</strong> untuk ubah KOP/isi langsung · 3. Atur logo &amp; font di <strong>Atur Halaman</strong> · 4. Gunakan skala 100% tanpa margin berlebih agar bingkai utuh.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowGuideBox(false)}
+              className="p-0.5 text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+              aria-label="Tutup Petunjuk"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* AREA KERTAS PIAGAM PENUH (LEBAR PROPORSIONAL TANPA TERHALANG PANEL) */}
+      <div
+        ref={paperStageRef}
+        className="w-full overflow-x-auto pb-2 flex justify-center print:overflow-visible print:pb-0"
+      >
+        <div
+          className="w-[297mm] min-h-[202mm] bg-white relative shadow-[0_10px_28px_rgba(0,0,0,0.22)] mx-auto printable-area piagam-printable-area text-black overflow-visible shrink-0"
+          style={{
+            fontFamily: certificateFont,
+            fontSize: `${fontScale}%`,
+            zoom: fitZoom,
+            WebkitPrintColorAdjust: 'exact',
+            printColorAdjust: 'exact'
+          }}
+        >
+            {/* Bingkai Ganda Biru Cyan */}
+            <div className="absolute inset-[14px] border-[3.5px] border-[#0099dd] pointer-events-none z-10" />
+            <div className="absolute inset-[21px] border-[2.5px] border-[#0099dd] pointer-events-none z-10" />
+
+            {/* Ornamen Sudut Geometri Navy + Oranye (Kiri Atas & Kanan Bawah) */}
+            <CertificateCornerOrnament position="top-left" />
+            <CertificateCornerOrnament position="bottom-right" />
+
+            {/* Konten Utama Piagam */}
+            <div className="relative z-20 px-[58px] pt-[38px] pb-[28px] min-h-[202mm] flex flex-col justify-between">
+              {/* HEADER KOP + LOGO SIMETRIS KIRI & KANAN */}
+              <div className="px-6">
+                <div className="grid grid-cols-[88px_1fr_88px] items-center gap-4 pb-2.5">
+                  {/* Slot Logo Kiri (Pemda / Kabupaten) */}
+                  <div className="w-[88px] h-[84px] flex items-center justify-center shrink-0 overflow-hidden">
+                    {showLeftLogo && (
+                      <LogoKabupaten
+                        url={db.sekolah.logoKiriUrl}
+                        size={piagamLogoSize}
+                        ignoreGlobalScale
+                        className="max-w-full max-h-full"
+                        label="Logo Kabupaten"
+                      />
+                    )}
+                  </div>
+
+                  {/* Baris Teks Kop Tengah */}
+                  <div className="text-center min-w-0">
+                    {isProtected ? (
+                      <div className="text-[17px] font-bold uppercase tracking-wide text-black leading-tight">
+                        {kopLine1}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={kopLine1}
+                        onChange={(e) => setKopLine1(e.target.value)}
+                        className="w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                      />
+                    )}
+
+                    {isProtected ? (
+                      <div className="text-[17px] font-bold uppercase tracking-wide text-black leading-tight mt-1">
+                        {kopLine2}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={kopLine2}
+                        onChange={(e) => setKopLine2(e.target.value)}
+                        className="w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                      />
+                    )}
+
+                    {isProtected ? (
+                      <div className="text-[12.5px] italic font-semibold text-slate-800 leading-snug mt-1.5">
+                        {kopTlp}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={kopTlp}
+                        onChange={(e) => setKopTlp(e.target.value)}
+                        className="w-4/5 mx-auto block text-center text-[12.5px] italic font-semibold text-slate-800 bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1.5 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  {/* Slot Logo Kanan (Tut Wuri Handayani) */}
+                  <div className="w-[88px] h-[84px] flex items-center justify-center shrink-0 overflow-hidden">
+                    {showRightLogo && (
+                      <LogoTutWuriHandayani
+                        url={db.sekolah.logoKananUrl}
+                        size={piagamLogoSize}
+                        ignoreGlobalScale
+                        className="max-w-full max-h-full"
+                        label="Logo Tut Wuri Handayani"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Garis Pembatas KOP Resmi (Tebal + Tipis, selalu rapi di bawah logo) */}
+                <div className="w-full border-t-[2.5px] border-slate-900 pt-[2.5px]">
+                  <div className="w-full border-t border-slate-700" />
+                </div>
               </div>
 
-              {/* Reason / Description */}
-              <p className="text-xs sm:text-sm leading-relaxed text-slate-800 italic max-w-xl mx-auto px-4">
-                &ldquo;{customDescription}&rdquo;
-              </p>
+              {/* ISI TENGAH SERTIFIKAT */}
+              <div className="text-center my-auto py-3 px-4 flex flex-col items-center justify-center">
+                {/* Judul Kaligrafi "Piagam Penghargaan" */}
+                {isProtected ? (
+                  <h1
+                    className="text-[38px] sm:text-[46px] text-[#0066ff] leading-tight tracking-wide font-normal"
+                    style={{
+                      fontFamily: '"UnifrakturMaguntia", "Old English Text MT", "EB Garamond", Georgia, serif'
+                    }}
+                  >
+                    {titleText}
+                  </h1>
+                ) : (
+                  <input
+                    type="text"
+                    value={titleText}
+                    onChange={(e) => setTitleText(e.target.value)}
+                    className="w-full max-w-xl text-center text-[36px] sm:text-[42px] text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-3 py-0.5 focus:outline-none"
+                    style={{
+                      fontFamily: '"UnifrakturMaguntia", "Old English Text MT", "EB Garamond", Georgia, serif'
+                    }}
+                  />
+                )}
 
-              <p className="text-[11px] font-medium text-slate-600">
-                Semester {selectedSemester} Tahun Pelajaran {db.sekolah.tahunPelajaran}
-                {currentRanked ? ` • Nilai Rata-rata: ${currentRanked.avg}` : ''}
-              </p>
+                {/* "Diberikan Kepada" */}
+                {isProtected ? (
+                  <p className="text-[14px] sm:text-[15px] font-bold text-black mt-1">
+                    {diberikanKepadaText}
+                  </p>
+                ) : (
+                  <input
+                    type="text"
+                    value={diberikanKepadaText}
+                    onChange={(e) => setDiberikanKepadaText(e.target.value)}
+                    className="text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                  />
+                )}
+
+                {/* Nama Siswa Penerima */}
+                <div className="my-2.5 min-h-[42px] flex flex-col items-center justify-center">
+                  {isProtected ? (
+                    <div className="text-[22px] sm:text-[27px] font-extrabold uppercase tracking-wider text-slate-950 border-b-2 border-slate-800/80 px-8 pb-0.5">
+                      {displayedRecipientName || '—'}
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={customRecipientName || displayedRecipientName}
+                      onChange={(e) => setCustomRecipientName(e.target.value)}
+                      placeholder="Nama Lengkap Siswa"
+                      className="text-center text-[22px] sm:text-[26px] font-extrabold uppercase tracking-wider text-slate-950 bg-amber-50/70 border border-dashed border-sky-500 rounded px-6 py-0.5 focus:outline-none"
+                    />
+                  )}
+
+                  {showStudentSubInfo && currentStudent && (
+                    <div className="text-[11px] font-semibold text-slate-600 mt-1 tracking-wide">
+                      NISN: {currentStudent.nisn || '-'} • Kelas {selectedKelas} • Semester {selectedSemester} ({db.sekolah.tahunPelajaran})
+                    </div>
+                  )}
+                </div>
+
+                {/* "Sebagai" */}
+                {isProtected ? (
+                  <p className="text-[14px] sm:text-[15px] font-bold text-black mt-1">
+                    {sebagaiText}
+                  </p>
+                ) : (
+                  <input
+                    type="text"
+                    value={sebagaiText}
+                    onChange={(e) => setSebagaiText(e.target.value)}
+                    className="text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                  />
+                )}
+
+                {/* "Peringkat Pertama" */}
+                {isProtected ? (
+                  <div className="text-[24px] sm:text-[30px] font-extrabold text-[#0066ff] tracking-tight leading-tight mt-1">
+                    {displayedRankLabel}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={customRankLabel || displayedRankLabel}
+                    onChange={(e) => setCustomRankLabel(e.target.value)}
+                    className="text-center text-[24px] sm:text-[28px] font-extrabold text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-4 py-0.5 mt-1 focus:outline-none"
+                  />
+                )}
+
+                {/* 2 Baris Motivasi */}
+                <div className="mt-5 space-y-0.5 max-w-2xl w-full">
+                  {isProtected ? (
+                    <>
+                      <p className="text-[14px] sm:text-[16px] text-black leading-snug">
+                        {verseLine1}
+                      </p>
+                      <p className="text-[14px] sm:text-[16px] text-black leading-snug">
+                        {verseLine2}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={verseLine1}
+                        onChange={(e) => setVerseLine1(e.target.value)}
+                        className="w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={verseLine2}
+                        onChange={(e) => setVerseLine2(e.target.value)}
+                        className="w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* FOOTER: TANDA TANGAN KIRI, TROFI TENGAH, WALI KELAS KANAN */}
+              <div className="grid grid-cols-3 items-end gap-4 px-4 sm:px-10 pt-2">
+                {/* Kiri: Mengetahui / Pengesahan */}
+                <div className="text-left text-[13px] sm:text-[14px] text-black leading-snug pl-2 sm:pl-6">
+                  <div>Mengetahui</div>
+                  <div>{pengesahanOleh || 'Kepala Sekolah'}</div>
+                  <div className="h-14 sm:h-16" />
+                  {db.sekolah.namaKepalaSekolah && (
+                    <div className="font-bold underline">{db.sekolah.namaKepalaSekolah}</div>
+                  )}
+                  <div>NIP. {db.sekolah.nipKepalaSekolah || ''}</div>
+                </div>
+
+                {/* Tengah: Ilustrasi Trofi Emas */}
+                <div className="flex items-center justify-center pb-1">
+                  <GoldTrophyIllustration />
+                </div>
+
+                {/* Kanan: Tempat Tanggal + Wali Kelas */}
+                <div className="text-left text-[13px] sm:text-[14px] text-black leading-snug pl-6 sm:pl-14">
+                  <div className="min-h-[20px]">
+                    {tempatTanggalInput.trim() !== '' ? tempatTanggalInput : '\u00A0'}
+                  </div>
+                  <div>Wali Kelas</div>
+                  <div className="h-14 sm:h-16" />
+                  {db.sekolah.waliKelas && (
+                    <div className="font-bold underline">{db.sekolah.waliKelas}</div>
+                  )}
+                  <div>NIP. {db.sekolah.nipWaliKelas || ''}</div>
+                </div>
+              </div>
+            </div>
+        </div>
+      </div>
+
+      {/* MODAL ATUR HALAMAN, GANTI LOGO, FONT & IMPOR/EKSPOR */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 print:hidden">
+          <div className="bg-white rounded-xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#005a9e] text-white">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal size={18} />
+                <h3 className="font-bold text-sm uppercase tracking-wide">
+                  Atur Halaman, Font, Logo & Kategori Piagam
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="p-1 rounded hover:bg-white/20 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            {/* Seal & Signatures Footer */}
-            <div className="grid grid-cols-3 items-end pt-3 sm:pt-4 mt-2">
-              {/* Wali Kelas Signature */}
-              <div className="text-center text-xs">
-                <p className="text-slate-600 mb-14">
-                  Wali Kelas {selectedKelas},
-                </p>
-                <p className="font-bold underline text-slate-900 font-serif text-sm">
-                  {db.sekolah.waliKelas || 'Petrus Kasipmabin, S.Pd.'}
-                </p>
-                <p className="text-[10px] text-slate-600 font-mono">
-                  NIP. {db.sekolah.nipWaliKelas || '-'}
-                </p>
+            <div className="p-5 overflow-y-auto space-y-5 text-xs text-slate-800">
+              {/* Format Huruf & Skala Font */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Format Huruf Piagam
+                  </label>
+                  <select
+                    value={certificateFont}
+                    onChange={(e) => setCertificateFont(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-medium bg-white"
+                  >
+                    {FONT_OPTIONS.map((f) => (
+                      <option key={f.label} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Ukuran Huruf ({fontScale}%)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={85}
+                      max={115}
+                      step={5}
+                      value={fontScale}
+                      onChange={(e) => setFontScale(Number(e.target.value))}
+                      className="flex-1 accent-[#0066ff]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setFontScale(100)}
+                      className="px-2 py-1 border rounded text-[11px] hover:bg-slate-50 cursor-pointer"
+                    >
+                      100%
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              {/* Official Seal / Stempel in Center */}
-              <div className="flex flex-col items-center justify-center">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-4 border-amber-500 bg-amber-50 flex flex-col items-center justify-center shadow-md relative">
-                  <LogoTutWuriHandayani url={db.sekolah.logoKananUrl} size={36} className="w-9 h-9 mb-0.5" />
-                  <span className="text-[8px] font-black uppercase tracking-tighter text-amber-900">
-                    {db.sekolah.namaSekolah || 'SDN BALIL'}
-                  </span>
-                  <span className="text-[7px] font-bold text-amber-700">
-                    {db.sekolah.tahunPelajaran || '2026/2027'}
-                  </span>
-                </div>
-                <div className="text-[9px] font-bold uppercase tracking-wider text-amber-800 mt-1">
-                  SERTIFIKAT RESMI
+              {/* Kategori / Teks Penghargaan */}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Kategori Penghargaan & Predikat
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {AWARD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectPreset(preset)}
+                      className={`text-left px-3 py-2 rounded-lg border cursor-pointer transition-all ${
+                        selectedPresetId === preset.id
+                          ? 'bg-sky-50 border-[#0066ff] text-sky-950 font-bold'
+                          : 'bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Kepala Sekolah Signature */}
-              <div className="text-center text-xs">
-                <p className="text-slate-600 mb-14">
-                  {tempatPiagam}, {tanggalPiagam}<br />
-                  Kepala {db.sekolah.namaSekolah},
-                </p>
-                <p className="font-bold underline text-slate-900 font-serif text-sm">
-                  {db.sekolah.namaKepalaSekolah}
-                </p>
-                <p className="text-[10px] text-slate-600 font-mono">
-                  NIP. {db.sekolah.nipKepalaSekolah || '-'}
-                </p>
+              {/* Pengaturan Logo */}
+              <div className="space-y-3 border-t pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 uppercase text-[11px]">
+                    Pengaturan Logo KOP Piagam
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showLeftLogo}
+                        onChange={(e) => setShowLeftLogo(e.target.checked)}
+                      />
+                      <span>Logo Kiri (Pemda Kab.)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showRightLogo}
+                        onChange={(e) => setShowRightLogo(e.target.checked)}
+                      />
+                      <span>Logo Kanan (Tut Wuri)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showStudentSubInfo}
+                        onChange={(e) => setShowStudentSubInfo(e.target.checked)}
+                      />
+                      <span>Tampilkan NISN & Kelas</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Slider Ukuran Kedua Logo Simetris */}
+                <div className="flex items-center gap-3 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
+                  <span className="font-bold text-slate-700 shrink-0">
+                    Ukuran Logo ({piagamLogoSize}px)
+                  </span>
+                  <input
+                    type="range"
+                    min={54}
+                    max={84}
+                    step={2}
+                    value={piagamLogoSize}
+                    onChange={(e) => setPiagamLogoSize(Number(e.target.value))}
+                    className="flex-1 accent-[#0066ff]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPiagamLogoSize(72)}
+                    className="px-2 py-0.5 border border-slate-300 rounded bg-white text-[11px] hover:bg-slate-100 cursor-pointer"
+                  >
+                    Standar
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Logo Kiri: Kabupaten / Pemda */}
+                  <div className="flex items-center gap-3 p-2.5 rounded-lg border border-slate-200 bg-slate-50">
+                    <div className="w-12 h-12 bg-white border rounded flex items-center justify-center shrink-0 overflow-hidden p-1">
+                      <LogoKabupaten
+                        url={db.sekolah.logoKiriUrl}
+                        size={40}
+                        ignoreGlobalScale
+                        className="max-w-full max-h-full"
+                      />
+                    </div>
+                    <div className="flex-1 space-y-1">
+                      <div className="font-bold flex items-center gap-1">
+                        <span>Logo Kiri (Pemda Kab.)</span>
+                        {db.sekolah.logoKiriUrl && <Check size={12} className="text-emerald-600" />}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-bold rounded cursor-pointer text-[10px]">
+                          <Upload size={11} />
+                          <span>Ganti Logo</span>
+                          <input type="file" accept="image/*" onChange={handleUploadLogoKiri} className="hidden" />
+                        </label>
+                        {db.sekolah.logoKiriUrl && (
+                          <button
+                            type="button"
+                            onClick={() => updateSekolah({ ...db.sekolah, logoKiriUrl: '' })}
+                            className="text-[10px] text-rose-600 font-semibold cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Logo Kanan: Tut Wuri Handayani */}
+                  <div className="flex items-center gap-3 p-2.5 rounded-lg border border-slate-200 bg-slate-50">
+                    <div className="w-12 h-12 bg-white border rounded flex items-center justify-center shrink-0 overflow-hidden p-1">
+                      <LogoTutWuriHandayani
+                        url={db.sekolah.logoKananUrl}
+                        size={40}
+                        ignoreGlobalScale
+                        className="max-w-full max-h-full"
+                      />
+                    </div>
+                    <div className="flex-1 space-y-1">
+                      <div className="font-bold flex items-center gap-1">
+                        <span>Logo Kanan (Tut Wuri)</span>
+                        {db.sekolah.logoKananUrl && <Check size={12} className="text-emerald-600" />}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold rounded cursor-pointer text-[10px]">
+                          <Upload size={11} />
+                          <span>Ganti Logo</span>
+                          <input type="file" accept="image/*" onChange={handleUploadLogoKanan} className="hidden" />
+                        </label>
+                        {db.sekolah.logoKananUrl && (
+                          <button
+                            type="button"
+                            onClick={() => updateSekolah({ ...db.sekolah, logoKananUrl: '' })}
+                            className="text-[10px] text-rose-600 font-semibold cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Impor / Sinkronisasi KOP */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetKopFromSchool}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold cursor-pointer"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Sinkronkan KOP Sekolah</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => importInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer"
+                  >
+                    <FileSpreadsheet size={13} />
+                    <span>Impor Excel Piagam</span>
+                  </button>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const res = await parseAndImportTemplate(file, 'template_piagam', appContext);
+                        showSaveNotification(res.success ? res.message : `Gagal Impor: ${res.message}`);
+                      } catch (err: unknown) {
+                        const msg = err instanceof Error ? err.message : 'Format tidak valid';
+                        showSaveNotification('Gagal mengimpor file piagam: ' + msg);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsModal(false);
+                      setTimeout(handlePrint, 150);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0066ff] hover:bg-[#1d4ed8] text-white font-bold cursor-pointer"
+                  >
+                    <Printer size={14} />
+                    <span>Cetak Piagam A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsModal(false)}
+                    className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

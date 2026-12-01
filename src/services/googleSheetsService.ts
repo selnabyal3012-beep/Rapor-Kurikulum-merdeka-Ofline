@@ -16,7 +16,7 @@ import {
   SCORE_INPUT_FIELDS,
   calculateScoreSummaryFromFreeInputs
 } from '../utils/tpDescriptionHelper';
-import { isPlaceholderNisn, matchesStudentScore } from '../utils/studentSyncHelper';
+import { buildUniqueScoreId, isPlaceholderNisn, matchesStudentRecord, matchesStudentScore } from '../utils/studentSyncHelper';
 
 export interface DriveSpreadsheetFile {
   id: string;
@@ -570,16 +570,16 @@ export function buildReportSummarySheetValues(
     const avg = scores.length > 0 ? Number((total / scores.length).toFixed(2)) : 0;
 
     const att = db.kehadiran.find(
-      (h) => h.nisn === student.nisn && h.kelas === selectedKelas && h.semester === selectedSemester
+      (h) => matchesStudentRecord(h, student) && h.kelas === selectedKelas && h.semester === selectedSemester
     ) || { sakit: 0, izin: 0, alpa: 0 };
 
     const note =
       db.catatanWali.find(
-        (c) => c.nisn === student.nisn && c.kelas === selectedKelas && c.semester === selectedSemester
+        (c) => matchesStudentRecord(c, student) && c.kelas === selectedKelas && c.semester === selectedSemester
       )?.catatanWaliKelas || '-';
 
     const dec = db.keputusanSiswa?.find(
-      (k) => k.nisn === student.nisn && k.kelas === selectedKelas && k.semester === selectedSemester
+      (k) => matchesStudentRecord(k, student) && k.kelas === selectedKelas && k.semester === selectedSemester
     );
 
     const decisionText =
@@ -626,25 +626,11 @@ export function buildFullDatabaseMultiSheets(
     ['Provinsi', db.sekolah.provinsi || ''],
     ['Kepala Sekolah', db.sekolah.namaKepalaSekolah || ''],
     ['NIP Kepala Sekolah', db.sekolah.nipKepalaSekolah || ''],
+    ['Guru / Wali Kelas', db.sekolah.waliKelas || ''],
+    ['NIP Guru / Wali Kelas', db.sekolah.nipWaliKelas || ''],
     ['Tahun Pelajaran', db.sekolah.tahunPelajaran || ''],
     ['Tempat Rapor', db.sekolah.tempatRapor || ''],
     ['Tanggal Rapor', db.sekolah.tanggalRapor || ''],
-  ];
-
-  const guruSheet: (string | number)[][] = [
-    ['No', 'NIP', 'Nama Guru', 'L/P', 'Jabatan', 'Mata Pelajaran', 'Kelas', 'Pendidikan', 'Status', 'No HP'],
-    ...db.guru.map((g, idx) => [
-      idx + 1,
-      g.nip || '',
-      g.namaGuru || '',
-      g.jenisKelamin || 'L',
-      g.jabatan || '',
-      g.mataPelajaran || '',
-      g.kelas || '',
-      g.pendidikan || '',
-      g.status || '',
-      g.noHp || '',
-    ]),
   ];
 
   const tpSheet: (string | number)[][] = [
@@ -665,7 +651,6 @@ export function buildFullDatabaseMultiSheets(
     { title: 'Data Siswa', values: buildStudentsSheetValues(db, 'SEMUA') },
     { title: `Nilai Kelas ${selectedKelas}`, values: buildAcademicScoresSheetValues(db, selectedKelas, selectedSemester) },
     { title: `Rekap Kelas ${selectedKelas}`, values: buildReportSummarySheetValues(db, selectedKelas, selectedSemester) },
-    { title: 'Data Guru', values: guruSheet },
     { title: 'Tujuan Pembelajaran', values: tpSheet },
   ];
 }
@@ -847,7 +832,7 @@ export function parseSheetRowsToScores(
     const deskripsiCustom = idxDeskripsi >= 0 ? (row[idxDeskripsi] || '').trim() : '';
 
     parsed.push({
-      idNilai: `GS_N_${matchedStudent?.idSiswa || nisn}_${(matchedMapel?.mataPelajaran || mapelName).slice(0, 8)}_${i}`,
+      idNilai: `GS_${buildUniqueScoreId(matchedStudent?.idSiswa || nisn, matchedMapel?.mataPelajaran || mapelName, semester)}_${i}`,
       idSiswa: matchedStudent?.idSiswa,
       tahunPelajaran: defaultTahun,
       semester,

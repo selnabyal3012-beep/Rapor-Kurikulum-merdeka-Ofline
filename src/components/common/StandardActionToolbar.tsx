@@ -27,6 +27,7 @@ import { useApp } from '../../context/AppContext';
 import { SaveStatusIndicator, SaveStatus } from './SaveStatusIndicator';
 import { useSaveFeedback } from '../../hooks/useSaveFeedback';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
+import { triggerSafePrint } from '../../utils/printHelper';
 
 export interface ActionToolbarProps {
   title?: string;
@@ -116,6 +117,7 @@ export interface ActionToolbarProps {
   hidePreview?: boolean;
 
   selectedCount?: number;
+  targetSubject?: string;
   className?: string;
   compact?: boolean;
 }
@@ -191,6 +193,7 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
   hidePreview = false,
 
   selectedCount,
+  targetSubject,
   className = '',
   compact = false
 }) => {
@@ -356,7 +359,11 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
 
   const handlePrintClick = () => {
     if (onPrint) onPrint();
-    else window.print();
+    else {
+      triggerSafePrint({
+        onFallbackNotify: (msg) => showSaveNotification(msg)
+      });
+    }
   };
 
   const handleCopyClick = () => {
@@ -377,6 +384,7 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
 
   // Hitung jumlah tombol sekunder yang aktif tersedia
   const availableSecondaryCount = [
+    isCompactMode && !hideUpdate,
     !hideImport,
     !hideUpload,
     !hideClear,
@@ -389,87 +397,84 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
     !hideDelete
   ].filter(Boolean).length;
 
+  const clearTriggerLabel = targetSubject
+    ? `Bersihkan Data Mapel ${targetSubject} / Menu`
+    : 'Bersihkan Data 1 Mapel / Menu';
+
   // ─────────────────────────────────────────────────────────────
   // 1. TAMPILAN JIKA MODE SEMBUNYI (HIDDEN)
-  // Menampilkan bilah ramping minimalis dengan tombol munculkan
+  // Menampilkan bilah ramping minimalis dengan tombol ikon saja
   // ─────────────────────────────────────────────────────────────
   if (effectiveMode === 'hidden') {
     return (
       <div
-        className={`bg-slate-50/95 hover:bg-slate-100/95 border border-dashed border-slate-300 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 no-print transition-all shadow-xs ${className}`}
+        className={`bg-slate-50/95 hover:bg-slate-100/95 border border-dashed border-slate-300 rounded-lg px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 no-print transition-all shadow-2xs ${className}`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {title ? (
-            <span className="text-xs font-black text-slate-700 uppercase tracking-wide">
+            <span className="text-[11px] font-black text-slate-700 uppercase tracking-wide">
               {title}
             </span>
           ) : (
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+            <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
               Menu Data
             </span>
           )}
           {badge && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
               {badge}
             </span>
           )}
           {selectedCount !== undefined && selectedCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-950 border border-amber-300">
-              {selectedCount} item terpilih
+            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-100 text-amber-950 border border-amber-300">
+              {selectedCount} terpilih
             </span>
           )}
-          <span className="text-[11px] text-slate-400 font-medium hidden md:inline">
-            (Tombol aksi disembunyikan untuk memaksimalkan ruang tabel)
-          </span>
         </div>
 
-        {/* Tombol Cepat di Kanan saat Sembunyi */}
-        <div className="ml-auto flex items-center justify-end gap-2">
-          {/* Tombol Simpan Cepat tetap tersedia jika perlu */}
+        {/* Tombol Ikon Cepat di Kanan saat Sembunyi */}
+        <div className="ml-auto flex items-center justify-end gap-1">
           {!hideSave && (
             <button
               type="button"
               onClick={handleSaveClick}
               disabled={saveDisabled || activeSaveStatus === 'saving'}
-              className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer transition-all shadow-xs disabled:opacity-50"
-              title="Simpan cepat data saat ini (Ctrl+S)"
+              className="inline-flex items-center justify-center w-6 h-6 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md cursor-pointer transition-all shadow-2xs disabled:opacity-50"
+              title={`${saveLabel} (Ctrl+S)`}
+              aria-label={saveLabel}
             >
-              <Save size={13} />
-              <span>{saveLabel}</span>
+              <Save size={12} />
             </button>
           )}
 
-          {/* Tombol Bersihkan Data Semua */}
           <button
             type="button"
-            onClick={openClearDataModal}
-            className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-xs transition-all cursor-pointer"
-            title="Bersihkan data menu ini atau bersihkan semua data di semua menu"
+            onClick={() => openClearDataModal(targetSubject)}
+            className="inline-flex items-center justify-center w-6 h-6 bg-rose-600 hover:bg-rose-700 text-white rounded-md shadow-2xs transition-all cursor-pointer"
+            title={clearTriggerLabel}
+            aria-label={clearTriggerLabel}
           >
-            <Trash2 size={13} />
-            <span>Bersihkan Data Semua</span>
+            <Trash2 size={12} />
           </button>
 
-          {/* Tombol Tampilkan Penuh */}
           <button
             type="button"
             onClick={() => setActionToolbarMode('full')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer hover:scale-102"
-            title="Tampilkan kembali bilah tombol aksi lengkap"
+            className="inline-flex items-center justify-center w-6 h-6 bg-blue-600 hover:bg-blue-700 text-white rounded-md shadow-2xs transition-all cursor-pointer"
+            title="Tampilkan Tombol Aksi Lengkap"
+            aria-label="Tampilkan Tombol Aksi Lengkap"
           >
-            <Eye size={14} className="text-amber-300" />
-            <span>Tampilkan Tombol Aksi</span>
+            <Eye size={12} className="text-amber-300" />
           </button>
 
-          {/* Tombol Rampingkan */}
           <button
             type="button"
             onClick={() => setActionToolbarMode('compact')}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold text-xs rounded-xl transition-colors cursor-pointer"
-            title="Buka dalam mode ramping"
+            className="inline-flex items-center justify-center w-6 h-6 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md transition-colors cursor-pointer"
+            title="Buka Mode Ramping"
+            aria-label="Buka Mode Ramping"
           >
-            <Minimize2 size={13} />
-            <span className="hidden sm:inline">Ramping</span>
+            <Minimize2 size={12} />
           </button>
         </div>
       </div>
@@ -478,13 +483,17 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
 
   // ─────────────────────────────────────────────────────────────
   // 2. TAMPILAN PENUH (FULL) ATAU RAMPING (COMPACT)
-  // Semua tombol aksi tersusun rapi di sebelah kanan (ml-auto)
-  // Dilengkapi toggle Rampingkan / Perluas & Sembunyikan
+  // Semua tombol aksi berupa ikon ringkas di sebelah kanan (ml-auto)
   // ─────────────────────────────────────────────────────────────
+  const iconBtnBase = isCompactMode
+    ? 'inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-md transition-all cursor-pointer border shadow-2xs shrink-0'
+    : 'inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg transition-all cursor-pointer border shadow-2xs shrink-0';
+  const mainIconSize = isCompactMode ? 13 : 14;
+
   return (
     <div
       className={`bg-white ${
-        isCompactMode ? 'rounded-xl p-2 sm:p-2.5 shadow-2xs gap-1.5' : 'rounded-2xl p-3 sm:p-4 shadow-xs gap-2.5'
+        isCompactMode ? 'rounded-lg px-2 py-1 shadow-2xs gap-1' : 'rounded-xl px-2.5 py-1.5 shadow-xs gap-1.5'
       } border border-slate-200 flex flex-col no-print transition-all ${className}`}
     >
       {/* Hidden File Inputs */}
@@ -503,10 +512,10 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
         className="hidden"
       />
 
-      {/* Baris Utama: Judul/Status di Kiri, Tombol Aksi Tersusun Rapi di Kanan */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      {/* Baris Utama: Judul/Status di Kiri, Tombol Ikon Aksi di Kanan */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {/* SISI KIRI: Judul Menu, Badge, Status Edit/Pilihan */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {title ? (
             <span className="text-xs font-black text-slate-800 uppercase tracking-wide">
               {title}
@@ -528,64 +537,53 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
           )}
           {activeIsEditing && (
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300 animate-pulse">
-              Mode Edit Aktif
-            </span>
-          )}
-          {isCompactMode && (
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200 uppercase tracking-wider">
-              Ramping
+              Edit Aktif
             </span>
           )}
         </div>
 
-        {/* SISI KANAN: SEMUA TOMBOL AKSI TERSUSUN RAPI DI SAMPING KANAN */}
-        <div className="ml-auto flex items-center justify-end flex-wrap gap-1 sm:gap-1.5">
-          {/* ── KELOMPOK 1: AKSI UTAMA (SIMPAN, UPDATE, EDIT) ── */}
-
+        {/* SISI KANAN: SEMUA TOMBOL AKSI BERUPA IKON RINGKAS */}
+        <div className="ml-auto flex items-center justify-end flex-wrap gap-1">
           {/* 1. SIMPAN */}
           {!hideSave && (
-            <div className="inline-flex items-center gap-1 sm:gap-1.5">
+            <div className="inline-flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleSaveClick}
                 disabled={saveDisabled || activeSaveStatus === 'saving'}
-                className={`inline-flex items-center gap-1 ${
-                  isCompactMode ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-                } font-bold text-xs shadow-2xs transition-all cursor-pointer ${
+                className={`${iconBtnBase} ${
                   saveDisabled || activeSaveStatus === 'saving'
-                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 hover:scale-102'
+                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
                 }`}
-                title="Simpan data ke sistem (Ctrl+S)"
+                title={`${saveLabel} (Ctrl+S)`}
+                aria-label={saveLabel}
               >
-                <Save size={13} />
-                <span>{saveLabel}</span>
+                <Save size={mainIconSize} />
               </button>
               <SaveStatusIndicator
                 status={activeSaveStatus}
-                compact={compact || isCompactMode}
+                compact={true}
                 lastSavedText={lastSavedTime}
               />
             </div>
           )}
 
-          {/* 2. UPDATE */}
-          {!hideUpdate && (
+          {/* 2. UPDATE (langsung tampil di mode full; di mode compact masuk tray Aksi Lainnya) */}
+          {!isCompactMode && !hideUpdate && (
             <button
               type="button"
               onClick={handleUpdateClick}
               disabled={updateDisabled}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-              } font-bold text-xs shadow-2xs transition-all cursor-pointer ${
+              className={`${iconBtnBase} ${
                 updateDisabled
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white border border-blue-700 hover:scale-102'
+                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700'
               }`}
-              title="Update dan perbarui data terpilih"
+              title={updateLabel}
+              aria-label={updateLabel}
             >
-              <CheckCircle size={13} />
-              <span>{updateLabel}</span>
+              <CheckCircle size={mainIconSize} />
             </button>
           )}
 
@@ -595,68 +593,59 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
               type="button"
               onClick={handleEditClick}
               disabled={editDisabled}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-              } font-bold text-xs shadow-2xs transition-all cursor-pointer border ${
+              className={`${iconBtnBase} ${
                 activeIsEditing
-                  ? 'bg-amber-400 text-slate-950 border-amber-500 font-extrabold ring-2 ring-amber-300'
+                  ? 'bg-amber-400 text-slate-950 border-amber-500 ring-2 ring-amber-300'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
               }`}
-              title="Edit data yang aktif atau terpilih"
+              title={editLabel}
+              aria-label={editLabel}
             >
-              <Edit3 size={13} />
-              <span>{editLabel}</span>
+              <Edit3 size={mainIconSize} />
             </button>
           )}
 
-          {/* Dalam Mode Ramping: Tombol Batal & Hapus hanya tampil jika sedang mengedit atau ada item terpilih */}
+          {/* 4. BATAL */}
           {(!isCompactMode || activeIsEditing) && !hideCancel && (
             <button
               type="button"
               onClick={handleCancelClick}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-              } bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-300 transition-colors cursor-pointer`}
-              title="Batalkan aksi / bersihkan pilihan"
+              className={`${iconBtnBase} bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300`}
+              title={cancelLabel}
+              aria-label={cancelLabel}
             >
-              <X size={13} />
-              <span>{cancelLabel}</span>
+              <X size={mainIconSize} />
             </button>
           )}
 
+          {/* 5. HAPUS */}
           {(!isCompactMode || (selectedCount !== undefined && selectedCount > 0)) && !hideDelete && (
             <button
               type="button"
               onClick={handleDeleteClick}
               disabled={deleteDisabled}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-              } font-bold text-xs shadow-2xs transition-all cursor-pointer ${
+              className={`${iconBtnBase} ${
                 deleteDisabled
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  : 'bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 border border-rose-300'
+                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
+                  : 'bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 border-rose-300'
               }`}
-              title="Hapus data terpilih"
+              title={deleteLabel}
+              aria-label={deleteLabel}
             >
-              <Trash2 size={13} />
-              <span>{deleteLabel}</span>
+              <Trash2 size={mainIconSize} />
             </button>
           )}
-
-          {/* ── KELOMPOK 2: EXPOR & CETAK & PREVIEW (Tetap tampil di mode ramping untuk kemudahan) ── */}
 
           {/* 7. EXPOR */}
           {!hideExport && (
             <button
               type="button"
               onClick={handleExportClick}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2 py-1 rounded-lg' : 'px-2.5 py-1.5 rounded-xl'
-              } bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs border border-teal-200 transition-colors cursor-pointer`}
-              title="Expor data ke file Excel (.xlsx) / CSV"
+              className={`${iconBtnBase} bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200`}
+              title={exportLabel}
+              aria-label={exportLabel}
             >
-              <FileDown size={13} />
-              <span>{exportLabel}</span>
+              <FileDown size={mainIconSize} />
             </button>
           )}
 
@@ -665,13 +654,11 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
             <button
               type="button"
               onClick={handlePrintClick}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2 py-1 rounded-lg' : 'px-2.5 py-1.5 rounded-xl'
-              } bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer`}
-              title="Cetak lembar data ini"
+              className={`${iconBtnBase} bg-slate-800 hover:bg-slate-900 text-white border-slate-900`}
+              title="Cetak"
+              aria-label="Cetak"
             >
-              <Printer size={13} />
-              <span className="hidden sm:inline">Cetak</span>
+              <Printer size={mainIconSize} />
             </button>
           )}
 
@@ -680,358 +667,352 @@ export const StandardActionToolbar: React.FC<ActionToolbarProps> = ({
             <button
               type="button"
               onClick={handlePreviewClick}
-              className={`inline-flex items-center gap-1 ${
-                isCompactMode ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-              } bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs shadow-2xs transition-all cursor-pointer ring-1 ring-purple-300 hover:scale-102`}
-              title="Pratinjau lembar rapor lengkap"
+              className={`${iconBtnBase} bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white border-purple-500`}
+              title={previewLabel}
+              aria-label={previewLabel}
             >
-              <Eye size={12} className="text-amber-300" />
-              <span>{previewLabel}</span>
+              <Eye size={mainIconSize} className="text-amber-300" />
             </button>
           )}
 
-          {/* BERSIHKAN DATA SEMUA (Tampil di Mode Penuh & Mode Ramping pada semua menu) */}
+          {/* BERSIHKAN DATA (1 MATA PELAJARAN / MENU / SEMUA) */}
           <button
             type="button"
-            onClick={openClearDataModal}
-            className={`inline-flex items-center gap-1 ${
-              isCompactMode ? 'px-2.5 py-1 rounded-lg' : 'px-3 py-1.5 rounded-xl'
-            } bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-2xs transition-all cursor-pointer border border-rose-700 hover:scale-102`}
-            title="Bersihkan data pada menu ini atau seluruh data di semua menu"
+            onClick={() => openClearDataModal(targetSubject)}
+            className={`${iconBtnBase} bg-rose-600 hover:bg-rose-700 text-white border-rose-700`}
+            title={clearTriggerLabel}
+            aria-label={clearTriggerLabel}
           >
-            <Trash2 size={13} />
-            <span>Bersihkan Data Semua</span>
+            <Trash2 size={mainIconSize} />
           </button>
 
-          {/* ── JIKA DALAM MODE PENUH: Tampilkan juga semua aksi sekunder langsung ── */}
+          {/* AKSI SEKUNDER LANGSUNG DI MODE PENUH */}
           {!isCompactMode && (
             <>
-              <div className="h-4 w-px bg-slate-300 mx-0.5 hidden sm:block" />
+              <div className="h-5 w-px bg-slate-300 mx-0.5 hidden sm:block" />
 
-              {/* 6. IMPOR */}
               {!hideImport && (
                 <button
                   type="button"
                   onClick={() => importFileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl border border-indigo-200 transition-colors cursor-pointer"
-                  title="Impor file Excel (.xlsx) atau CSV dari komputer"
+                  className={`${iconBtnBase} bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200`}
+                  title={importLabel}
+                  aria-label={importLabel}
                 >
-                  <FileUp size={14} />
-                  <span>{importLabel}</span>
+                  <FileUp size={15} />
                 </button>
               )}
 
-              {/* 8. UPLOAD */}
               {!hideUpload && (
                 <button
                   type="button"
                   onClick={() => uploadFileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold text-xs rounded-xl border border-purple-200 transition-colors cursor-pointer"
-                  title="Upload dokumen atau berkas lampiran"
+                  className={`${iconBtnBase} bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200`}
+                  title={uploadLabel}
+                  aria-label={uploadLabel}
                 >
-                  <Upload size={14} />
-                  <span>{uploadLabel}</span>
+                  <Upload size={15} />
                 </button>
               )}
 
-              {/* 9. BERSIHKAN FILE / INPUT */}
               {!hideClear && (
                 <button
                   type="button"
                   onClick={handleClearClick}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl border border-slate-300 transition-colors cursor-pointer"
-                  title="Bersihkan input formulir atau file terpilih"
+                  className={`${iconBtnBase} bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300`}
+                  title={clearLabel}
+                  aria-label={clearLabel}
                 >
-                  <Eraser size={14} />
-                  <span>{clearLabel}</span>
+                  <Eraser size={15} />
                 </button>
               )}
 
-              <div className="h-4 w-px bg-slate-300 mx-0.5 hidden sm:block" />
+              <div className="h-5 w-px bg-slate-300 mx-0.5 hidden sm:block" />
 
-              {/* 10. UNDO */}
               {!hideUndo && (
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={!canUndo}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold text-xs transition-colors cursor-pointer border ${
+                  className={`${iconBtnBase} ${
                     canUndo
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
                       : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                   }`}
-                  title="Undo (Batalkan aksi perubahan terakhir)"
+                  title="Undo (Batalkan perubahan terakhir)"
+                  aria-label="Undo"
                 >
-                  <RotateCcw size={13} />
-                  <span>Undo</span>
+                  <RotateCcw size={15} />
                 </button>
               )}
 
-              {/* 11. REDO */}
               {!hideRedo && (
                 <button
                   type="button"
                   onClick={handleRedo}
                   disabled={!canRedo}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold text-xs transition-colors cursor-pointer border ${
+                  className={`${iconBtnBase} ${
                     canRedo
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
                       : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                   }`}
-                  title="Redo (Ulangi kembali aksi perubahan)"
+                  title="Redo (Ulangi perubahan)"
+                  aria-label="Redo"
                 >
-                  <RotateCw size={13} />
-                  <span>Redo</span>
+                  <RotateCw size={15} />
                 </button>
               )}
 
-              {/* 12. REFRES */}
               {!hideRefresh && (
                 <button
                   type="button"
                   onClick={handleRefresh}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 transition-colors cursor-pointer"
-                  title="Refres (Segarkan tampilan dan muat ulang data)"
+                  className={`${iconBtnBase} bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300`}
+                  title="Refres (Muat ulang data)"
+                  aria-label="Refres"
                 >
-                  <RefreshCw size={13} />
-                  <span>Refres</span>
+                  <RefreshCw size={15} />
                 </button>
               )}
 
-              {/* 13. TEMPLATE */}
               {!hideTemplate && (
                 <button
                   type="button"
                   onClick={handleTemplateClick}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs rounded-xl border border-blue-200 transition-colors cursor-pointer"
-                  title="Lihat atau unduh template tabel standar resmi"
+                  className={`${iconBtnBase} bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200`}
+                  title={templateLabel}
+                  aria-label={templateLabel}
                 >
-                  <FileSpreadsheet size={13} />
-                  <span>{templateLabel}</span>
+                  <FileSpreadsheet size={15} />
                 </button>
               )}
 
-              {/* 15. SALIN */}
               {!hideCopy && (
                 <button
                   type="button"
                   onClick={handleCopyClick}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl border border-slate-200 transition-colors cursor-pointer"
+                  className={`${iconBtnBase} bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200`}
                   title="Salin data tabel ke clipboard"
+                  aria-label="Salin"
                 >
-                  <Copy size={13} />
-                  <span>Salin</span>
+                  <Copy size={15} />
                 </button>
               )}
             </>
           )}
 
-          {/* ── JIKA DALAM MODE RAMPING: Tombol Toggle Dropdown / Ekspansi Aksi Lainnya ── */}
+          {/* MODE RAMPING: TOMBOL BUKA/TUTUP AKSI PENDUKUNG (IKON SAJA) */}
           {isCompactMode && availableSecondaryCount > 0 && (
             <button
               type="button"
               onClick={() => setLocalSecondaryExpanded(!localSecondaryExpanded)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer border ${
+              className={`${iconBtnBase} ${
                 localSecondaryExpanded
                   ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
               }`}
-              title="Tampilkan / sembunyikan aksi pendukung (Impor, Undo, Template, dll)"
+              title={`Aksi Lainnya (${availableSecondaryCount} tombol)`}
+              aria-label="Aksi Lainnya"
             >
-              <span>Aksi Lainnya ({availableSecondaryCount})</span>
-              {localSecondaryExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {localSecondaryExpanded ? <ChevronUp size={mainIconSize} /> : <ChevronDown size={mainIconSize} />}
             </button>
           )}
 
-          {/* Pembatas Elemen Kontrol */}
-          <div className="h-5 w-px bg-slate-300 mx-1 hidden sm:block" />
+          <div className="h-4 w-px bg-slate-300 mx-0.5 hidden sm:block" />
 
-          {/* ── KELOMPOK KONTROL BILAH: RAMPINGKAN / PERLUAS & SEMBUNYIKAN ── */}
-          <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-300 shadow-2xs">
+          {/* KONTROL BILAH: PERLUAS / RAMPINGKAN & SEMBUNYIKAN (IKON SAJA) */}
+          <div className="inline-flex items-center rounded-md bg-slate-100 p-0.5 border border-slate-300 shadow-2xs gap-0.5">
             {isCompactMode ? (
               <button
                 type="button"
                 onClick={() => setActionToolbarMode('full')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                title="Perluas bilah aksi secara penuh (tampilkan semua tombol)"
+                className="inline-flex items-center justify-center w-6 h-6 rounded text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                title="Perluas semua tombol aksi"
+                aria-label="Perluas"
               >
                 <Maximize2 size={12} />
-                <span className="hidden sm:inline">Perluas</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setActionToolbarMode('compact')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
-                title="Rampingkan bilah aksi (hanya tombol-tombol utama)"
+                className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                title="Rampingkan bilah aksi"
+                aria-label="Rampingkan"
               >
                 <Minimize2 size={12} />
-                <span className="hidden sm:inline">Rampingkan</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setActionToolbarMode('hidden')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-              title="Sembunyikan bilah aksi (kasih hilang)"
+              className="inline-flex items-center justify-center w-6 h-6 rounded text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+              title="Sembunyikan bilah aksi"
+              aria-label="Hilangkan"
             >
               <EyeOff size={12} />
-              <span className="hidden sm:inline">Hilangkan</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Tray Ekspansi Sekunder saat Mode Ramping jika dibuka user */}
+      {/* Tray Ekspansi Sekunder saat Mode Ramping (Ikon Saja) */}
       {isCompactMode && localSecondaryExpanded && (
-        <div className="pt-2.5 mt-1 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 animate-fadeIn bg-slate-50/60 p-2 rounded-xl">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mr-auto">
-            Aksi Pendukung:
+        <div className="pt-1.5 mt-0.5 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1 animate-fadeIn bg-slate-50/70 p-1 rounded-lg">
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mr-auto px-1">
+            Aksi Lainnya:
           </span>
 
-          {/* 6. IMPOR */}
+          {!hideUpdate && (
+            <button
+              type="button"
+              onClick={handleUpdateClick}
+              disabled={updateDisabled}
+              className={`${iconBtnBase} ${
+                updateDisabled
+                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700'
+              }`}
+              title={updateLabel}
+              aria-label={updateLabel}
+            >
+              <CheckCircle size={13} />
+            </button>
+          )}
+
           {!hideImport && (
             <button
               type="button"
               onClick={() => importFileRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-lg border border-indigo-200 transition-colors cursor-pointer"
-              title="Impor file Excel (.xlsx) atau CSV dari komputer"
+              className={`${iconBtnBase} bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200`}
+              title={importLabel}
+              aria-label={importLabel}
             >
-              <FileUp size={13} />
-              <span>{importLabel}</span>
+              <FileUp size={15} />
             </button>
           )}
 
-          {/* 8. UPLOAD */}
           {!hideUpload && (
             <button
               type="button"
               onClick={() => uploadFileRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold text-xs rounded-lg border border-purple-200 transition-colors cursor-pointer"
-              title="Upload dokumen atau berkas lampiran"
+              className={`${iconBtnBase} bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200`}
+              title={uploadLabel}
+              aria-label={uploadLabel}
             >
-              <Upload size={13} />
-              <span>{uploadLabel}</span>
+              <Upload size={15} />
             </button>
           )}
 
-          {/* 9. BERSIHKAN FILE / INPUT */}
           {!hideClear && (
             <button
               type="button"
               onClick={handleClearClick}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs rounded-lg border border-slate-300 transition-colors cursor-pointer"
-              title="Bersihkan input formulir atau file terpilih"
+              className={`${iconBtnBase} bg-white hover:bg-slate-100 text-slate-700 border-slate-300`}
+              title={clearLabel}
+              aria-label={clearLabel}
             >
-              <Eraser size={13} />
-              <span>{clearLabel}</span>
+              <Eraser size={15} />
             </button>
           )}
 
-          {/* 10. UNDO */}
           {!hideUndo && (
             <button
               type="button"
               onClick={handleUndo}
               disabled={!canUndo}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-xs transition-colors cursor-pointer border ${
+              className={`${iconBtnBase} ${
                 canUndo
                   ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
                   : 'bg-white text-slate-400 border-slate-200 cursor-not-allowed'
               }`}
               title="Undo"
+              aria-label="Undo"
             >
-              <RotateCcw size={12} />
-              <span>Undo</span>
+              <RotateCcw size={14} />
             </button>
           )}
 
-          {/* 11. REDO */}
           {!hideRedo && (
             <button
               type="button"
               onClick={handleRedo}
               disabled={!canRedo}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-xs transition-colors cursor-pointer border ${
+              className={`${iconBtnBase} ${
                 canRedo
                   ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
                   : 'bg-white text-slate-400 border-slate-200 cursor-not-allowed'
               }`}
               title="Redo"
+              aria-label="Redo"
             >
-              <RotateCw size={12} />
-              <span>Redo</span>
+              <RotateCw size={14} />
             </button>
           )}
 
-          {/* 12. REFRES */}
           {!hideRefresh && (
             <button
               type="button"
               onClick={handleRefresh}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs rounded-lg border border-slate-300 transition-colors cursor-pointer"
+              className={`${iconBtnBase} bg-white hover:bg-slate-100 text-slate-700 border-slate-300`}
               title="Refres"
+              aria-label="Refres"
             >
-              <RefreshCw size={12} />
-              <span>Refres</span>
+              <RefreshCw size={14} />
             </button>
           )}
 
-          {/* 13. TEMPLATE */}
           {!hideTemplate && (
             <button
               type="button"
               onClick={handleTemplateClick}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs rounded-lg border border-blue-200 transition-colors cursor-pointer"
-              title="Template data"
+              className={`${iconBtnBase} bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200`}
+              title={templateLabel}
+              aria-label={templateLabel}
             >
-              <FileSpreadsheet size={12} />
-              <span>{templateLabel}</span>
+              <FileSpreadsheet size={14} />
             </button>
           )}
 
-          {/* 15. SALIN */}
           {!hideCopy && (
             <button
               type="button"
               onClick={handleCopyClick}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs rounded-lg border border-slate-200 transition-colors cursor-pointer"
+              className={`${iconBtnBase} bg-white hover:bg-slate-100 text-slate-700 border-slate-200`}
               title="Salin data tabel"
+              aria-label="Salin"
             >
-              <Copy size={12} />
-              <span>Salin</span>
+              <Copy size={14} />
             </button>
           )}
 
-          {/* 4. BATAL */}
           {!hideCancel && !activeIsEditing && (
             <button
               type="button"
               onClick={handleCancelClick}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs rounded-lg border border-slate-300 transition-colors cursor-pointer"
-              title="Batal / reset"
+              className={`${iconBtnBase} bg-white hover:bg-slate-100 text-slate-700 border-slate-300`}
+              title={cancelLabel}
+              aria-label={cancelLabel}
             >
-              <X size={12} />
-              <span>{cancelLabel}</span>
+              <X size={14} />
             </button>
           )}
 
-          {/* 5. HAPUS */}
           {!hideDelete && !(selectedCount !== undefined && selectedCount > 0) && (
             <button
               type="button"
               onClick={handleDeleteClick}
               disabled={deleteDisabled}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-xs transition-colors cursor-pointer border ${
+              className={`${iconBtnBase} ${
                 deleteDisabled
                   ? 'bg-white text-slate-400 border-slate-200 cursor-not-allowed'
                   : 'bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 border-rose-300'
               }`}
-              title="Hapus data"
+              title={deleteLabel}
+              aria-label={deleteLabel}
             >
-              <Trash2 size={12} />
-              <span>{deleteLabel}</span>
+              <Trash2 size={14} />
             </button>
           )}
         </div>

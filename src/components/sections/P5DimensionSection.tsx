@@ -4,8 +4,14 @@ import { useApp } from '../../context/AppContext';
 import { P5DimensionItem } from '../../types';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
-import * as XLSX from 'xlsx';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
+import { matchesStudentRecord } from '../../utils/studentSyncHelper';
 
 export const P5DimensionSection: React.FC = () => {
   const appContext = useApp();
@@ -59,27 +65,20 @@ export const P5DimensionSection: React.FC = () => {
   ];
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['DATA DIMENSI, ELEMEN, DAN SUB-ELEMEN P5'],
-      [`Tahun Ajaran: ${db.sekolah.tahunPelajaran}`],
-      [],
-      ['NO', 'DIMENSI P5', 'ELEMEN', 'SUB-ELEMEN / CAPAIAN'],
-      ['(1)', '(2)', '(3)', '(4)'],
-      ...db.p5Dimensi.map((d, idx) => [
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'DATA DIMENSI, ELEMEN, DAN SUB-ELEMEN P5',
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      headers: ['NO', 'DIMENSI P5', 'ELEMEN', 'SUB-ELEMEN / CAPAIAN'],
+      rows: db.p5Dimensi.map((d, idx) => [
         idx + 1,
         d.dimensi,
         d.elemen,
         d.subElemen
       ])
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [{ wch: 6 }, { wch: 28 }, { wch: 22 }, { wch: 45 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Dimensi P5');
-    XLSX.writeFile(wb, `dimensi-p5-sdn-balil.xlsx`);
+    });
+    appendStyledSheet(wb, ws, 'Dimensi P5');
+    saveStyledWorkbook(wb, `dimensi-p5-sdn-balil.xlsx`);
   };
 
   const handleImportFile = async (file: File) => {
@@ -97,37 +96,40 @@ export const P5DimensionSection: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-amber-50 text-amber-700 rounded-xl border border-amber-100">
-            <Sparkles size={28} />
+      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-amber-50 text-amber-700 rounded-lg border border-amber-100 shrink-0">
+            <Sparkles size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-amber-700">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-amber-700 block leading-none">
               6 Dimensi Profil Pelajar Pancasila
             </span>
-            <h2 className="text-xl font-bold text-slate-800">Dimensi, Elemen & Sub-Elemen P5</h2>
-            <p className="text-xs text-slate-500">
-              Tabel ASPEK_P5: Pemetaan 6 Dimensi Profil Pelajar Pancasila beserta Elemen dan Sub-Elemen sasaran.
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">Dimensi, Elemen &amp; Sub-Elemen P5</h2>
+            <p className="text-[11px] text-slate-500">
+              ASPEK_P5: Pemetaan 6 Dimensi, Elemen &amp; Sub-Elemen sasaran.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setActiveMenu('template_data')}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-amber-200"
-            title="Lihat & Unduh Template Dimensi & Elemen P5"
+            className="w-7 h-7 inline-flex items-center justify-center bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-md transition-colors cursor-pointer border border-amber-200"
+            title="Unduh Template Dimensi & Elemen P5"
+            aria-label="Unduh Template Dimensi P5"
           >
-            <FolderDown size={14} /> Unduh Template Dimensi P5
+            <FolderDown size={13} />
           </button>
           <button
             onClick={handleOpenAdd}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+            title="Tambah Elemen P5"
+            aria-label="Tambah Elemen P5"
+            className="w-7 h-7 inline-flex items-center justify-center bg-amber-600 hover:bg-amber-700 text-white rounded-md transition-all shadow-2xs cursor-pointer"
           >
-            <Plus size={15} /> Tambah Elemen P5
+            <Plus size={14} />
           </button>
         </div>
       </div>
@@ -189,7 +191,7 @@ export const P5DimensionSection: React.FC = () => {
                 const studentDims = filteredStudent
                   ? new Set(
                       db.p5Nilai
-                        .filter((n) => n.nisn === filteredStudent.nisn)
+                        .filter((n) => matchesStudentRecord(n, filteredStudent))
                         .map((n) => n.dimensi.toLowerCase())
                     )
                   : null;

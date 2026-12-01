@@ -68,7 +68,8 @@ async function run() {
     }
   }
 
-  // Strip external stylesheet, script tags, and relative icon links from template HTML
+  // Strip external stylesheet, font preconnect, script tags, and relative icon links from template HTML
+  html = html.replace(/<link\b[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\s*/gi, '');
   html = html.replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*>\s*/gi, '');
   html = html.replace(/<script\b[^>]*src=["'][^"']*["'][^>]*><\/script>\s*/gi, '');
   html = html.replace(/<link\b[^>]*href=["']\.?\/(apple-touch-icon\.png|icon\.svg|icon-192\.png)["'][^>]*>\s*/gi, '');

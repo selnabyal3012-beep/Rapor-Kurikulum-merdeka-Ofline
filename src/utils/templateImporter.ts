@@ -2,9 +2,7 @@ import * as XLSX from 'xlsx';
 import {
   DatabaseState,
   Student,
-  Teacher,
   Subject,
-  ClassData,
   LearningObjective,
   AcademicScore,
   Attendance,
@@ -29,9 +27,22 @@ import {
   getCapaianFromScore,
   clampScore,
   SCORE_INPUT_FIELDS,
-  calculateScoreSummaryFromFreeInputs
+  calculateScoreSummaryFromFreeInputs,
+  TP_COLUMN_KEYS,
+  LM_COLUMN_KEYS,
+  getMatchedTpsForSubjectAndStudent,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
+  resolveLingkupMateriTitles,
+  matchesCanonicalSubject
 } from './tpDescriptionHelper';
-import { buildUniqueP5ScoreId, isPlaceholderNisn } from './studentSyncHelper';
+import {
+  buildUniqueP5ScoreId,
+  buildUniqueScoreId,
+  getCanonicalSubjectSlug,
+  isPlaceholderNisn,
+  isRemovedSeniSubjectName
+} from './studentSyncHelper';
 
 export interface ImportResult {
   success: boolean;
@@ -99,6 +110,27 @@ function parseOptionalScoreCell(val: any): number | undefined {
   if (!cleaned || cleaned === '-') return undefined;
   const parsed = parseFloat(cleaned);
   return isNaN(parsed) ? undefined : clampScore(parsed);
+}
+
+function resolveStudentForImport(
+  students: Student[],
+  rawNisn: string,
+  rawNama: string,
+  kelas?: ClassLevel
+): Student | undefined {
+  if (!isPlaceholderNisn(rawNisn)) {
+    const byNisn = students.find((s) => s.nisn === rawNisn);
+    if (byNisn) return byNisn;
+  }
+  const cleanName = (rawNama || '').trim().toLowerCase();
+  if (!cleanName) return undefined;
+  if (kelas) {
+    const byNameAndClass = students.find(
+      (s) => s.namaSiswa.trim().toLowerCase() === cleanName && s.kelas === kelas
+    );
+    if (byNameAndClass) return byNameAndClass;
+  }
+  return students.find((s) => s.namaSiswa.trim().toLowerCase() === cleanName);
 }
 
 /**
@@ -280,9 +312,21 @@ function findColumnIndex(headers: string[], synonyms: string[], exclusions: stri
 function isNumberingRow(row: any[]): boolean {
   if (!row || row.length === 0) return false;
   const nonEmpties = row.filter((c) => c !== undefined && c !== null && String(c).trim().length > 0);
-  if (nonEmpties.length === 0) return false;
-  const countNumbered = nonEmpties.filter((c) => /^\(?\d+\)?$/.test(String(c).trim())).length;
-  return countNumbered / nonEmpties.length >= 0.7;
+  if (nonEmpties.length < 2) return false;
+  // Baris yang memiliki teks nama/kata bukanlah baris nomor kolom
+  if (nonEmpties.some((c) => /[a-zA-Z]{2,}/.test(String(c).trim()))) return false;
+
+  const allParenthesized = nonEmpties.every((c) => /^\(\d+\)$/.test(String(c).trim()));
+  if (allParenthesized) return true;
+
+  let sequentialMatches = 0;
+  for (let i = 0; i < nonEmpties.length; i++) {
+    const s = String(nonEmpties[i]).trim().replace(/[()]/g, '');
+    if (/^\d+$/.test(s) && Number(s) === i + 1) {
+      sequentialMatches++;
+    }
+  }
+  return sequentialMatches >= Math.max(2, Math.floor(nonEmpties.length * 0.8));
 }
 
 /**
@@ -294,12 +338,20 @@ export function detectTemplateId(
   headersStr: string
 ): string {
   const combined = `${fileName.toLowerCase()} ${sheetName.toLowerCase()} ${headersStr.toLowerCase()}`;
+  const hasScoreSignals =
+    /\btp\s*1\b|\btp1\b|\blm\s*1\b|\blm1\b/.test(combined) ||
+    combined.includes('non tes') ||
+    combined.includes('sas tes') ||
+    combined.includes('formatif') ||
+    combined.includes('sumatif') ||
+    combined.includes('nilai akhir') ||
+    combined.includes('na sumatif') ||
+    combined.includes('leger') ||
+    combined.includes('rekap nilai') ||
+    /\bph\s*1\b|\bph1\b/.test(combined);
 
   if (combined.includes('kkm') || combined.includes('kompleksitas') || combined.includes('daya dukung')) {
     return 'template_kkm';
-  }
-  if (combined.includes('guru') || combined.includes('pendidik') || combined.includes('wali kelas iv')) {
-    return 'template_guru';
   }
   if (combined.includes('kehadiran') || combined.includes('presensi') || combined.includes('alpa') || combined.includes('sakit')) {
     return 'template_kehadiran';
@@ -307,7 +359,7 @@ export function detectTemplateId(
   if (combined.includes('ekskul') || combined.includes('ekstrakurikuler') || combined.includes('pramuka')) {
     return 'template_ekskul';
   }
-  if (combined.includes('catatan wali') || combined.includes('catatan')) {
+  if (combined.includes('catatan wali')) {
     return 'template_catatan_wali';
   }
   if (combined.includes('piagam') || combined.includes('penghargaan') || combined.includes('prestasi')) {
@@ -325,25 +377,25 @@ export function detectTemplateId(
   if (combined.includes('projek') || combined.includes('p5')) {
     return 'template_p5';
   }
+  if ((combined.includes('pts') || combined.includes('tengah semester')) && !combined.includes('tp 1')) {
+    return 'template_nilai_pts';
+  }
+  if (hasScoreSignals) {
+    if (combined.includes('leger') || combined.includes('rekap nilai')) {
+      return 'template_rekap_nilai';
+    }
+    return 'template_nilai_akademik';
+  }
   if (combined.includes('tujuan pembelajaran') || combined.includes('kode tp') || combined.includes('rumusan tp')) {
     return 'template_tp';
   }
-  if (combined.includes('deskripsi') || combined.includes('capaian kompetensi') || combined.includes('tercapai')) {
+  if (combined.includes('kode tp terhubung') || combined.includes('kekuatan') || combined.includes('perlu peningkatan') || combined.includes('deskripsi rapor')) {
     return 'template_deskripsi_rapor';
-  }
-  if (combined.includes('pts') || combined.includes('tengah semester')) {
-    return 'template_nilai_pts';
-  }
-  if (combined.includes('formatif') || combined.includes('sumatif') || combined.includes('nilai akhir')) {
-    return 'template_nilai_akademik';
   }
   if (combined.includes('keputusan') || combined.includes('naik kelas') || combined.includes('tinggal kelas')) {
     return 'template_keputusan_siswa';
   }
-  if (combined.includes('rombongan') || (combined.includes('kelas') && combined.includes('fase') && !combined.includes('siswa'))) {
-    return 'template_kelas';
-  }
-  if (combined.includes('mata pelajaran') || combined.includes('kurikulum') || combined.includes('mapel')) {
+  if (combined.includes('kelompok kurikulum') || combined.includes('nomor urutan') || ((combined.includes('mata pelajaran') || combined.includes('mapel')) && !combined.includes('nilai'))) {
     return 'template_mapel';
   }
   if (combined.includes('npsn') || combined.includes('identitas sekolah') || combined.includes('kepala sekolah')) {
@@ -353,6 +405,143 @@ export function detectTemplateId(
     return 'template_siswa';
   }
   return 'template_siswa';
+}
+
+const SUBJECT_HEADER_ALIASES: { match: string[]; keywords: string[] }[] = [
+  { match: ['pendidikan agama', 'agama', 'pai', 'pak'], keywords: ['pendidikan agama', 'agama'] },
+  { match: ['pendidikan pancasila', 'pancasila', 'ppkn', 'pkn'], keywords: ['pancasila', 'ppkn'] },
+  { match: ['bahasa indonesia', 'b indonesia', 'b indo', 'indo', 'bi'], keywords: ['bahasa indonesia'] },
+  { match: ['matematika', 'mtk', 'math'], keywords: ['matematika'] },
+  { match: ['ilmu pengetahuan alam dan sosial', 'ipas', 'ipa'], keywords: ['alam dan sosial', 'ipas'] },
+  { match: ['pendidikan jasmani', 'pjok', 'penjas', 'olahraga'], keywords: ['jasmani', 'pjok', 'olahraga'] },
+  { match: ['seni musik', 'musik'], keywords: ['seni musik'] },
+  { match: ['seni teater', 'teater', 'drama'], keywords: ['seni teater'] },
+  { match: ['seni rupa', 'rupa', 'seni dan budaya', 'seni budaya', 'sbdp', 'sbk', 'seni'], keywords: ['seni rupa', 'seni'] },
+  { match: ['bahasa inggris', 'b inggris', 'b ing', 'inggris', 'english'], keywords: ['bahasa inggris', 'inggris'] },
+  { match: ['muatan lokal', 'mulok', 'bahasa daerah', 'noken'], keywords: ['muatan lokal', 'mulok'] }
+];
+
+function matchSubjectFromText(rawText: string, subjects: Subject[]): Subject | undefined {
+  const clean = cleanHeader(rawText);
+  if (!clean || clean.length < 2) return undefined;
+
+  // 1. Exact or substring match against configured subjects
+  const exact = subjects.find((s) => cleanHeader(s.mataPelajaran) === clean);
+  if (exact) return exact;
+
+  const bySubstr = subjects.find((s) => {
+    const ch = cleanHeader(s.mataPelajaran);
+    return ch.length >= 3 && (clean.includes(ch) || ch.includes(clean));
+  });
+  if (bySubstr) return bySubstr;
+
+  // 2. Match via known aliases
+  for (const alias of SUBJECT_HEADER_ALIASES) {
+    if (alias.match.some((m) => clean === m || new RegExp(`\\b${m}\\b`).test(clean))) {
+      const found = subjects.find((s) => {
+        const ch = cleanHeader(s.mataPelajaran);
+        return alias.keywords.some((kw) => ch.includes(kw));
+      });
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function resolveSheetBannerMetadata(
+  rawRows: (string | number)[][],
+  sheetName: string,
+  subjects: Subject[],
+  fallbackMapel: string,
+  defaultKelas: ClassLevel,
+  defaultSemester: SemesterType
+): { mapel: string; kelas: ClassLevel; semester: SemesterType } {
+  let detectedMapel = '';
+  let detectedKelas = defaultKelas;
+  let detectedSemester = defaultSemester;
+
+  const topLines = rawRows
+    .slice(0, 12)
+    .map((r) => (r || []).map((c) => String(c || '').trim()).filter(Boolean).join(' '))
+    .filter(Boolean);
+
+  for (const line of topLines) {
+    const lower = line.toLowerCase();
+    // Cek kelas di banner
+    if (lower.includes('kelas')) {
+      const kMatch = line.match(/kelas\s*[:=-]?\s*([A-Za-z0-9]+)/i);
+      if (kMatch) {
+        detectedKelas = normalizeKelas(kMatch[1], detectedKelas);
+      }
+    }
+    // Cek semester di banner
+    if (lower.includes('semester')) {
+      if (lower.includes('genap') || /semester\s*[:=-]?\s*(?:ii|2)\b/i.test(lower)) {
+        detectedSemester = 'Genap';
+      } else if (lower.includes('ganjil') || /semester\s*[:=-]?\s*(?:i|1)\b/i.test(lower)) {
+        detectedSemester = 'Ganjil';
+      }
+    }
+    // Cek nama mapel di banner (misal "REKAP NILAI KURIKULUM MERDEKA - MATA PELAJARAN: MATEMATIKA" atau "NILAI: BAHASA INDONESIA - KELAS IV")
+    if (!detectedMapel) {
+      const mapelMatch = line.match(/(?:mata pelajaran|mapel|rekap nilai kurikulum merdeka|nilai)\s*[:\-]\s*(.+)/i);
+      if (mapelMatch) {
+        const candidate = mapelMatch[1].split(/\s*[-•|]\s*kelas/i)[0].trim();
+        const matched = matchSubjectFromText(candidate, subjects);
+        if (matched) {
+          detectedMapel = matched.mataPelajaran;
+        }
+      }
+      if (!detectedMapel) {
+        const directMatched = subjects.find((s) => lower.includes(s.mataPelajaran.toLowerCase()));
+        if (directMatched) {
+          detectedMapel = directMatched.mataPelajaran;
+        }
+      }
+    }
+  }
+
+  // Cek dari nama sheet jika belum ketemu (misal "Nilai Matematika" atau "Matematika")
+  if (!detectedMapel && sheetName) {
+    const cleanedSheet = sheetName.replace(/^nilai\s+/i, '').trim();
+    const matchedSheet = matchSubjectFromText(cleanedSheet, subjects);
+    if (matchedSheet) {
+      detectedMapel = matchedSheet.mataPelajaran;
+    }
+  }
+
+  return {
+    mapel: detectedMapel || fallbackMapel,
+    kelas: detectedKelas,
+    semester: detectedSemester
+  };
+}
+
+function readSpreadsheetBuffer(buffer: ArrayBuffer, fileName: string): XLSX.WorkBook {
+  const lowerName = (fileName || '').toLowerCase();
+  if (lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt')) {
+    let text = new TextDecoder('utf-8').decode(buffer);
+    // Strip UTF-8 BOM
+    if (text.charCodeAt(0) === 0xfeff) {
+      text = text.slice(1);
+    }
+    // Handle Excel "sep=;" directive on first line
+    const sepMatch = text.match(/^sep=(.)\r?\n/i);
+    let delimiter = ',';
+    if (sepMatch) {
+      delimiter = sepMatch[1];
+      text = text.slice(sepMatch[0].length);
+    } else {
+      const firstLine = text.split(/\r?\n/)[0] || '';
+      const semiCount = (firstLine.match(/;/g) || []).length;
+      const commaCount = (firstLine.match(/,/g) || []).length;
+      const tabCount = (firstLine.match(/\t/g) || []).length;
+      if (tabCount > semiCount && tabCount > commaCount) delimiter = '\t';
+      else if (semiCount > commaCount) delimiter = ';';
+    }
+    return XLSX.read(text, { type: 'string', FS: delimiter });
+  }
+  return XLSX.read(buffer, { type: 'array' });
 }
 
 /**
@@ -365,7 +554,7 @@ export async function parseAndImportTemplate(
 ): Promise<ImportResult> {
   try {
     const buffer = await file.arrayBuffer();
-    const wb = XLSX.read(buffer, { type: 'array' });
+    const wb = readSpreadsheetBuffer(buffer, file.name);
     if (!wb.SheetNames || wb.SheetNames.length === 0) {
       return {
         success: false,
@@ -409,35 +598,64 @@ export async function parseAndImportTemplate(
         const { headerIdx, matchedHeaders } = findHeaderRowIndex(rawRows, [
           ['nisn', 'nis', 'no induk'],
           ['nama lengkap siswa', 'nama siswa', 'nama lengkap', 'nama peserta didik', 'nama'],
-          ['jk', 'kelamin', 'l p'],
-          ['agama', 'tempat lahir', 'tanggal lahir', 'tgl lahir', 'kelas', 'alamat', 'ayah', 'ibu']
+          ['jk', 'kelamin', 'l p', 'jenis kelamin'],
+          ['agama', 'tempat lahir', 'tanggal lahir', 'tgl lahir', 'tempat tanggal lahir', 'kelas', 'alamat', 'ayah', 'ibu']
         ]);
 
-        const nisnCol = findColumnIndex(matchedHeaders, ['nisn']);
-        const nisCol = findColumnIndex(matchedHeaders, ['nis', 'no induk'], ['nisn']);
+        // Gabungkan header grup di baris tepat atas (jika ada: Nama Orang Tua, Pekerjaan Orang Tua, Alamat Orang Tua, Wali Peserta Didik)
+        const groupRow = headerIdx > 0 ? rawRows[headerIdx - 1] || [] : [];
+        let activeGroup = '';
+        const contextualHeaders = matchedHeaders.map((h, idx) => {
+          const gRaw = parseStringCell(groupRow[idx]).toLowerCase();
+          if (gRaw) activeGroup = gRaw;
+          const cleanH = h.toLowerCase();
+          if (activeGroup.includes('pekerjaan orang tua') && (cleanH === 'ayah' || cleanH === 'ibu')) {
+            return `pekerjaan ${cleanH}`;
+          }
+          if (activeGroup.includes('nama orang tua') && (cleanH === 'ayah' || cleanH === 'ibu')) {
+            return `nama ${cleanH}`;
+          }
+          if (activeGroup.includes('wali') && (cleanH === 'nama' || cleanH === 'pekerjaan' || cleanH === 'alamat')) {
+            return `${cleanH} wali`;
+          }
+          if (activeGroup.includes('alamat orang tua') && ['jalan', 'kelurahan desa', 'kelurahan/desa', 'kecamatan', 'kabupaten kota', 'kabupaten/kota', 'provinsi'].some((k) => cleanH.includes(k.replace('/', ' ')) || cleanH.includes(k))) {
+            return `ortu ${cleanH}`;
+          }
+          return h;
+        });
+
+        const nisnCol = findColumnIndex(contextualHeaders, ['nisn']);
+        const nisCol = findColumnIndex(contextualHeaders, ['nis', 'no induk'], ['nisn']);
         const namaCol = findColumnIndex(
-          matchedHeaders,
+          contextualHeaders,
           ['nama lengkap siswa', 'nama siswa', 'nama lengkap', 'nama peserta didik', 'peserta didik', 'nama'],
-          ['sekolah', 'ayah', 'ibu', 'wali', 'orang tua']
+          ['sekolah', 'ayah', 'ibu', 'wali', 'orang tua', 'panggilan']
         );
-        const jkCol = findColumnIndex(matchedHeaders, ['jenis kelamin', 'jk l p', 'jk', 'kelamin', 'l p']);
-        const agamaCol = findColumnIndex(matchedHeaders, ['agama']);
-        const tempatCol = findColumnIndex(matchedHeaders, ['tempat lahir', 'tempat'], ['rapor']);
-        const tglCol = findColumnIndex(matchedHeaders, ['tanggal lahir', 'tgl lahir', 'ttl', 'tanggal'], ['rapor']);
-        const nikCol = findColumnIndex(matchedHeaders, ['nik']);
-        const kelasCol = findColumnIndex(matchedHeaders, ['kelas', 'rombel'], ['wali']);
-        const faseCol = findColumnIndex(matchedHeaders, ['fase']);
-        const semCol = findColumnIndex(matchedHeaders, ['semester']);
-        const ayahCol = findColumnIndex(matchedHeaders, ['nama ayah', 'ayah'], ['pekerjaan']);
-        const ibuCol = findColumnIndex(matchedHeaders, ['nama ibu', 'ibu'], ['pekerjaan']);
-        const pekerjaanAyahCol = findColumnIndex(matchedHeaders, ['pekerjaan ayah', 'kerja ayah']);
-        const pekerjaanIbuCol = findColumnIndex(matchedHeaders, ['pekerjaan ibu', 'kerja ibu']);
-        const namaWaliCol = findColumnIndex(matchedHeaders, ['nama wali', 'wali peserta didik', 'wali siswa'], ['kelas', 'pekerjaan', 'alamat', 'catatan']);
-        const pekerjaanWaliCol = findColumnIndex(matchedHeaders, ['pekerjaan wali', 'kerja wali']);
-        const alamatWaliCol = findColumnIndex(matchedHeaders, ['alamat wali', 'domisili wali']);
-        const sekolahAsalCol = findColumnIndex(matchedHeaders, ['pendidikan sebelumnya', 'sekolah asal', 'asal sekolah']);
-        const alamatCol = findColumnIndex(matchedHeaders, ['alamat peserta didik', 'alamat siswa', 'alamat jalan ortu', 'alamat', 'domisili'], ['sekolah', 'wali']);
-        const statusCol = findColumnIndex(matchedHeaders, ['status siswa', 'status']);
+        const panggilanCol = findColumnIndex(contextualHeaders, ['nama panggilan', 'panggilan']);
+        const jkCol = findColumnIndex(contextualHeaders, ['jenis kelamin', 'jk l p', 'jk', 'kelamin', 'l p']);
+        const agamaCol = findColumnIndex(contextualHeaders, ['agama']);
+        const tempatCol = findColumnIndex(contextualHeaders, ['tempat lahir', 'tempat'], ['rapor', 'tanggal']);
+        const tglCol = findColumnIndex(contextualHeaders, ['tanggal lahir', 'tgl lahir', 'tanggal'], ['rapor', 'tempat']);
+        const ttlCombinedCol = findColumnIndex(contextualHeaders, ['tempat tanggal lahir', 'tempat / tanggal lahir', 'ttl']);
+        const nikCol = findColumnIndex(contextualHeaders, ['nik']);
+        const kelasCol = findColumnIndex(contextualHeaders, ['kelas', 'rombel'], ['wali']);
+        const faseCol = findColumnIndex(contextualHeaders, ['fase']);
+        const semCol = findColumnIndex(contextualHeaders, ['semester']);
+        const ayahCol = findColumnIndex(contextualHeaders, ['nama ayah', 'ayah'], ['pekerjaan']);
+        const ibuCol = findColumnIndex(contextualHeaders, ['nama ibu', 'ibu'], ['pekerjaan']);
+        const pekerjaanAyahCol = findColumnIndex(contextualHeaders, ['pekerjaan ayah', 'kerja ayah']);
+        const pekerjaanIbuCol = findColumnIndex(contextualHeaders, ['pekerjaan ibu', 'kerja ibu']);
+        const jalanOrtuCol = findColumnIndex(contextualHeaders, ['ortu jalan', 'alamat jalan ortu', 'jalan']);
+        const desaOrtuCol = findColumnIndex(contextualHeaders, ['ortu kelurahan', 'ortu desa', 'kelurahan desa', 'desa kelurahan']);
+        const kecamatanOrtuCol = findColumnIndex(contextualHeaders, ['ortu kecamatan', 'kecamatan']);
+        const kabupatenOrtuCol = findColumnIndex(contextualHeaders, ['ortu kabupaten', 'kabupaten kota']);
+        const provinsiOrtuCol = findColumnIndex(contextualHeaders, ['ortu provinsi', 'provinsi']);
+        const namaWaliCol = findColumnIndex(contextualHeaders, ['nama wali', 'wali peserta didik', 'wali siswa'], ['kelas', 'pekerjaan', 'alamat', 'catatan']);
+        const pekerjaanWaliCol = findColumnIndex(contextualHeaders, ['pekerjaan wali', 'kerja wali']);
+        const alamatWaliCol = findColumnIndex(contextualHeaders, ['alamat wali', 'domisili wali']);
+        const sekolahAsalCol = findColumnIndex(contextualHeaders, ['pendidikan sebelumnya', 'sekolah asal', 'asal sekolah']);
+        const alamatCol = findColumnIndex(contextualHeaders, ['alamat peserta didik', 'alamat siswa', 'alamat', 'domisili'], ['sekolah', 'wali', 'ortu']);
+        const statusCol = findColumnIndex(contextualHeaders, ['status siswa', 'status']);
 
         const existingStudents: Student[] = appContext.db?.siswa || [];
         const studentsToSave: Student[] = [];
@@ -516,14 +734,34 @@ export async function parseAndImportTemplate(
             return parsed;
           };
 
+          let parsedTempat = parseStringCell(tempatCol >= 0 ? row[tempatCol] : (matchedExisting?.tempatLahir || '-'), '-') || '-';
+          let parsedTanggal = tglCol >= 0 && row[tglCol] ? parseExcelDate(row[tglCol]) : (matchedExisting?.tanggalLahir || '-');
+          if (ttlCombinedCol >= 0 && row[ttlCombinedCol]) {
+            const rawTtl = parseStringCell(row[ttlCombinedCol]);
+            if (rawTtl && rawTtl !== '-' && rawTtl !== '_') {
+              if (rawTtl.includes(',')) {
+                const [tp, ...tg] = rawTtl.split(',');
+                if (tempatCol < 0) parsedTempat = tp.trim() || '-';
+                if (tglCol < 0) parsedTanggal = parseExcelDate(tg.join(',').trim()) || tg.join(',').trim() || '-';
+              } else if (tempatCol < 0) {
+                parsedTempat = rawTtl;
+              }
+            }
+          }
+
+          const parsedPanggilan = parseOptionalField(panggilanCol, matchedExisting?.namaPanggilan || matchedExisting?.bukuInduk?.namaPanggilan);
+          const parsedSekolahAsal = parseOptionalField(sekolahAsalCol, matchedExisting?.sekolahAsal || matchedExisting?.bukuInduk?.asalTkPaud);
+
           const student: Student = {
+            ...(matchedExisting || {}),
             idSiswa: baseId,
             nisn: finalNisn,
             nis: parseStringCell(nisCol >= 0 ? row[nisCol] : (matchedExisting?.nis || '-'), '-') || '-',
             namaSiswa: nama,
+            namaPanggilan: parsedPanggilan,
             jenisKelamin: jk,
-            tempatLahir: parseStringCell(tempatCol >= 0 ? row[tempatCol] : (matchedExisting?.tempatLahir || '-'), '-') || '-',
-            tanggalLahir: tglCol >= 0 && row[tglCol] ? parseExcelDate(row[tglCol]) : (matchedExisting?.tanggalLahir || '-'),
+            tempatLahir: parsedTempat,
+            tanggalLahir: parsedTanggal,
             nik: parseStringCell(nikCol >= 0 ? row[nikCol] : (matchedExisting?.nik || '-'), '-') || '-',
             agama: normalizeAgama(agamaCol >= 0 ? row[agamaCol] : (matchedExisting?.agama || 'Kristen')),
             kelas,
@@ -534,12 +772,22 @@ export async function parseAndImportTemplate(
             namaIbu: parseStringCell(ibuCol >= 0 ? row[ibuCol] : (matchedExisting?.namaIbu || '-'), '-') || '-',
             pekerjaanAyah: parseOptionalField(pekerjaanAyahCol, matchedExisting?.pekerjaanAyah),
             pekerjaanIbu: parseOptionalField(pekerjaanIbuCol, matchedExisting?.pekerjaanIbu),
+            alamatOrtuJalan: parseOptionalField(jalanOrtuCol, matchedExisting?.alamatOrtuJalan),
+            alamatOrtuDesa: parseOptionalField(desaOrtuCol, matchedExisting?.alamatOrtuDesa),
+            alamatOrtuKecamatan: parseOptionalField(kecamatanOrtuCol, matchedExisting?.alamatOrtuKecamatan),
+            alamatOrtuKabupaten: parseOptionalField(kabupatenOrtuCol, matchedExisting?.alamatOrtuKabupaten),
+            alamatOrtuProvinsi: parseOptionalField(provinsiOrtuCol, matchedExisting?.alamatOrtuProvinsi),
             namaWali: parseOptionalField(namaWaliCol, matchedExisting?.namaWali),
             pekerjaanWali: parseOptionalField(pekerjaanWaliCol, matchedExisting?.pekerjaanWali),
             alamatWali: parseOptionalField(alamatWaliCol, matchedExisting?.alamatWali),
-            sekolahAsal: parseOptionalField(sekolahAsalCol, matchedExisting?.sekolahAsal),
+            sekolahAsal: parsedSekolahAsal,
             alamat: parseStringCell(alamatCol >= 0 ? row[alamatCol] : (matchedExisting?.alamat || 'Kampung Balil'), 'Kampung Balil') || 'Kampung Balil',
-            statusSiswa
+            statusSiswa,
+            bukuInduk: {
+              ...(matchedExisting?.bukuInduk || {}),
+              ...(parsedPanggilan ? { namaPanggilan: parsedPanggilan } : {}),
+              ...(parsedSekolahAsal ? { asalTkPaud: parsedSekolahAsal } : {})
+            }
           };
 
           studentsToSave.push(student);
@@ -567,80 +815,7 @@ export async function parseAndImportTemplate(
         };
       }
 
-      // 2. DATA GURU & TENAGA PENDIDIK
-      case 'template_guru': {
-        const { headerIdx, matchedHeaders } = findHeaderRowIndex(rawRows, [
-          ['guru', 'nama pendidik', 'nama'],
-          ['nip', 'status', 'pendidikan'],
-          ['jabatan', 'mapel', 'kelas', 'hp']
-        ]);
-
-        const namaCol = findColumnIndex(matchedHeaders, ['nama guru', 'nama', 'guru']);
-        const nipCol = findColumnIndex(matchedHeaders, ['nip']);
-        const jkCol = findColumnIndex(matchedHeaders, ['jenis kelamin', 'jk', 'l p']);
-        const pendCol = findColumnIndex(matchedHeaders, ['pendidikan', 'ijazah']);
-        const jabCol = findColumnIndex(matchedHeaders, ['jabatan', 'tugas']);
-        const mapelCol = findColumnIndex(matchedHeaders, ['mata pelajaran', 'mapel']);
-        const kelasCol = findColumnIndex(matchedHeaders, ['kelas', 'rombel']);
-        const statusCol = findColumnIndex(matchedHeaders, ['status']);
-        const hpCol = findColumnIndex(matchedHeaders, ['no hp', 'hp', 'wa', 'telepon']);
-
-        const teachersToSave: Teacher[] = [];
-        let startRow = headerIdx + 1;
-        if (startRow < rawRows.length && isNumberingRow(rawRows[startRow])) {
-          startRow++;
-        }
-
-        for (let r = startRow; r < rawRows.length; r++) {
-          const row = rawRows[r];
-          if (!row || row.length === 0) continue;
-
-          const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[1]);
-          if (!nama || nama.toLowerCase().includes('contoh')) continue;
-
-          const rawJk = parseStringCell(jkCol >= 0 ? row[jkCol] : 'L').toUpperCase();
-          const jk = rawJk.startsWith('P') ? 'P' : 'L';
-          const rawKelas = kelasCol >= 0 ? row[kelasCol] : 'IV';
-          const kelas = normalizeKelas(rawKelas, 'IV');
-
-          const teacher: Teacher = {
-            idGuru: `GURU_${Date.now()}_${teachersToSave.length}`,
-            namaGuru: nama,
-            nip: parseStringCell(nipCol >= 0 ? row[nipCol] : '-'),
-            jenisKelamin: jk,
-            tempatLahir: 'Oksibil',
-            tanggalLahir: '1985-01-01',
-            pendidikan: parseStringCell(pendCol >= 0 ? row[pendCol] : 'S1 PGSD', 'S1 PGSD'),
-            jabatan: parseStringCell(jabCol >= 0 ? row[jabCol] : `Wali Kelas ${kelas}`, `Wali Kelas ${kelas}`),
-            mataPelajaran: parseStringCell(mapelCol >= 0 ? row[mapelCol] : 'Guru Kelas', 'Guru Kelas'),
-            kelas,
-            status: parseStringCell(statusCol >= 0 ? row[statusCol] : 'PNS', 'PNS'),
-            noHp: parseStringCell(hpCol >= 0 ? row[hpCol] : '081248000000')
-          };
-          teachersToSave.push(teacher);
-        }
-
-        if (teachersToSave.length === 0) {
-          return {
-            success: false,
-            templateId: 'template_guru',
-            templateName: 'Data Guru',
-            importedCount: 0,
-            message: 'Tidak ada baris guru yang valid dalam file.'
-          };
-        }
-
-        appContext.saveGuruBatch(teachersToSave);
-        return {
-          success: true,
-          templateId: 'template_guru',
-          templateName: 'Data Guru & Tenaga Pendidik',
-          importedCount: teachersToSave.length,
-          message: `Berhasil mengimpor ${teachersToSave.length} data guru ke sistem sekolah!`
-        };
-      }
-
-      // 3. MATA PELAJARAN
+      // 2. MATA PELAJARAN
       case 'template_mapel': {
         const { headerIdx, matchedHeaders } = findHeaderRowIndex(rawRows, [
           ['mata pelajaran', 'nama mapel', 'mapel'],
@@ -664,7 +839,7 @@ export async function parseAndImportTemplate(
           if (!row || row.length === 0) continue;
 
           const nama = parseStringCell(mapelCol >= 0 ? row[mapelCol] : row[1]);
-          if (!nama || nama.toLowerCase().includes('contoh')) continue;
+          if (!nama || nama.toLowerCase().includes('contoh') || isRemovedSeniSubjectName(nama)) continue;
 
           const rawKelompok = parseStringCell(kelompokCol >= 0 ? row[kelompokCol] : 'Wajib');
           let kelompok: 'Wajib' | 'Pilihan' | 'Muatan Lokal' = 'Wajib';
@@ -730,7 +905,7 @@ export async function parseAndImportTemplate(
           if (!row || row.length === 0) continue;
 
           const nama = parseStringCell(mapelCol >= 0 ? row[mapelCol] : row[2]);
-          if (!nama || nama.toLowerCase().includes('contoh')) continue;
+          if (!nama || nama.toLowerCase().includes('contoh') || isRemovedSeniSubjectName(nama)) continue;
 
           const kkmVal = kkmCol >= 0 ? parseNumberCell(row[kkmCol], 75) : 75;
           const kompVal = kompCol >= 0 ? parseNumberCell(row[kompCol], kkmVal) : kkmVal;
@@ -837,130 +1012,438 @@ export async function parseAndImportTemplate(
         };
       }
 
-      // 6. NILAI AKADEMIK FORMATIF & SUMATIF / RAPOR AKADEMIK / REKAP LEGER
+      // 6. NILAI AKADEMIK FORMATIF & SUMATIF / PTS / RAPOR AKADEMIK / REKAP LEGER (MULTI-SHEET & WIDE SUPPORT)
       case 'template_nilai':
       case 'template_nilai_akademik':
+      case 'template_nilai_pts':
       case 'template_rapor_akhir':
       case 'template_rekap_nilai': {
-        const { headerIdx, matchedHeaders } = findHeaderRowIndex(rawRows, [
-          ['nisn'],
-          ['nama', 'siswa'],
-          ['formatif', 'sumatif', 'nilai akhir', 'akhir', 'mapel', 'mata pelajaran']
-        ]);
+        const subjectCatalog: Subject[] = appContext.db?.mataPelajaran || [];
+        const studentCatalog: Student[] = appContext.db?.siswa || [];
+        const existingScoresCatalog: AcademicScore[] = appContext.db?.nilaiAkademik || [];
+        const fallbackMapel =
+          appContext.activeImportMapel ||
+          appContext.selectedMapel ||
+          subjectCatalog[0]?.mataPelajaran ||
+          'Bahasa Indonesia';
 
-        const nisnCol = findColumnIndex(matchedHeaders, ['nisn']);
-        const namaCol = findColumnIndex(matchedHeaders, ['nama siswa', 'nama']);
-        const kelasCol = findColumnIndex(matchedHeaders, ['kelas']);
-        const semCol = findColumnIndex(matchedHeaders, ['semester']);
-        const mapelCol = findColumnIndex(matchedHeaders, ['mata pelajaran', 'mapel']);
-        const formatifCol = findColumnIndex(matchedHeaders, ['formatif', 'nilai formatif']);
-        const sumatifCol = findColumnIndex(matchedHeaders, ['sumatif', 'nilai sumatif']);
-        const ph1Col = findColumnIndex(matchedHeaders, ['ph1', 'ph 1']);
-        const ph2Col = findColumnIndex(matchedHeaders, ['ph2', 'ph 2']);
-        const ph3Col = findColumnIndex(matchedHeaders, ['ph3', 'ph 3']);
-        const ptsCol = findColumnIndex(matchedHeaders, ['pts', 'nilai pts']);
-        const pasCol = findColumnIndex(matchedHeaders, ['pas', 'sas', 'pas sas']);
-        const praktikCol = findColumnIndex(matchedHeaders, ['praktik', 'nilai praktik']);
-        const naCol = findColumnIndex(matchedHeaders, ['nilai akhir', 'akhir', 'na']);
-        const predCol = findColumnIndex(matchedHeaders, ['predikat']);
-        const capaianCol = findColumnIndex(matchedHeaders, ['capaian kompetensi', 'capaian']);
-        const descCol = findColumnIndex(matchedHeaders, ['deskripsi', 'deskripsi capaian', 'narasi']);
+        const mergedScoreMap = new Map<string, AcademicScore>();
+        const kkmSettings = appContext.db?.kkmSettings;
+        const importedClassesSet = new Set<ClassLevel>();
 
-        const scoresToSave: AcademicScore[] = [];
-        let startRow = headerIdx + 1;
-        if (startRow < rawRows.length && isNumberingRow(rawRows[startRow])) {
-          startRow++;
-        }
-
-        for (let r = startRow; r < rawRows.length; r++) {
-          const row = rawRows[r];
-          if (!row || row.length === 0) continue;
-
-          const rawNisnCell = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
-          if ((!rawNisnCell && !nama) || rawNisnCell.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
-
-          const rawKelas = kelasCol >= 0 ? row[kelasCol] : currentKelas;
-          const kelas = normalizeKelas(rawKelas, currentKelas);
-          const semester = semCol >= 0 ? normalizeSemester(row[semCol], currentSemester) : currentSemester;
-          const mapel = parseStringCell(mapelCol >= 0 ? row[mapelCol] : 'Bahasa Indonesia');
-
-          const matchedStudent = (appContext.db?.siswa || []).find(
-            (s: Student) =>
-              (!isPlaceholderNisn(rawNisnCell) && s.nisn === rawNisnCell) ||
-              (nama && s.namaSiswa.trim().toLowerCase() === nama.trim().toLowerCase() && s.kelas === kelas)
+        const mergeScoreIntoMap = (incoming: AcademicScore) => {
+          const mapKey = `${incoming.idSiswa || incoming.nisn}::${getCanonicalSubjectSlug(incoming.mataPelajaran)}::${incoming.kelas}::${incoming.semester}`;
+          const prevExisting = existingScoresCatalog.find(
+            (n) =>
+              ((incoming.idSiswa && n.idSiswa === incoming.idSiswa) ||
+                (!isPlaceholderNisn(n.nisn) && n.nisn === incoming.nisn)) &&
+              matchesCanonicalSubject(n.mataPelajaran, incoming.mataPelajaran) &&
+              n.kelas === incoming.kelas &&
+              n.semester === incoming.semester
           );
-          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisnCell) ? rawNisnCell : `BLM_IMP_${r}`);
-          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
-
-          const formatif = formatifCol >= 0 ? parseOptionalScoreCell(row[formatifCol]) : undefined;
-          const sumatif = sumatifCol >= 0 ? parseOptionalScoreCell(row[sumatifCol]) : undefined;
-          const ph1 = ph1Col >= 0 ? parseOptionalScoreCell(row[ph1Col]) : undefined;
-          const ph2 = ph2Col >= 0 ? parseOptionalScoreCell(row[ph2Col]) : undefined;
-          const ph3 = ph3Col >= 0 ? parseOptionalScoreCell(row[ph3Col]) : undefined;
-          const pts = ptsCol >= 0 ? parseOptionalScoreCell(row[ptsCol]) : undefined;
-          const pas = pasCol >= 0 ? parseOptionalScoreCell(row[pasCol]) : undefined;
-          const praktik = praktikCol >= 0 ? parseOptionalScoreCell(row[praktikCol]) : undefined;
-
-          const freeInputObj = { formatif, sumatif, ph1, ph2, ph3, pts, pas, praktik };
-          const summary = calculateScoreSummaryFromFreeInputs(freeInputObj, SCORE_INPUT_FIELDS);
-          const explicitNa = naCol >= 0 ? parseOptionalScoreCell(row[naCol]) : undefined;
-          const na = explicitNa !== undefined ? explicitNa : summary.nilaiAkhir;
-          const hasScore = summary.filledCount > 0 || na > 0;
-
-          const tpResult = hasScore
-            ? generateReportDescriptionFromTP(
-                mapel,
-                kelas,
-                na,
-                appContext.db?.tujuanPembelajaran || [],
-                effectiveNama,
-                matchedStudent?.agama
-              )
-            : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
-
-          const predikat = getPredikatFromScore(na);
-          const capaian = getCapaianFromScore(na);
-          const rawDesc = descCol >= 0 && row[descCol] ? parseStringCell(row[descCol]) : '';
-          const deskripsi = rawDesc || tpResult.deskripsiRapor;
-
-          scoresToSave.push({
-            idNilai: `N_${matchedStudent?.idSiswa || effectiveNisn}_${mapel.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 8)}_${semester}`,
-            idSiswa: matchedStudent?.idSiswa,
-            tahunPelajaran: currentYear,
-            semester,
-            kelas,
-            nisn: effectiveNisn,
-            namaSiswa: effectiveNama,
-            mataPelajaran: mapel,
-            ...freeInputObj,
-            jumlahNilai: summary.jumlahNilai,
-            nilaiAkhir: na,
-            predikat: (predCol >= 0 && row[predCol] ? parseStringCell(row[predCol]) : predikat) as any,
-            capaianKompetensi: (capaianCol >= 0 && row[capaianCol] ? parseStringCell(row[capaianCol]) : capaian) as any,
-            deskripsiTercapai: tpResult.deskripsiTercapai || deskripsi,
-            deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan,
-            deskripsiRapor: deskripsi
+          const base = mergedScoreMap.get(mapKey) || prevExisting;
+          if (!base) {
+            mergedScoreMap.set(mapKey, incoming);
+            return;
+          }
+          const mergedTp = { ...(base.tpScores || {}), ...(incoming.tpScores || {}) };
+          const mergedLm = { ...(base.lmScores || {}), ...(incoming.lmScores || {}) };
+          mergedScoreMap.set(mapKey, {
+            ...base,
+            ...incoming,
+            tpScores: Object.keys(mergedTp).length > 0 ? mergedTp : base.tpScores,
+            lmScores: Object.keys(mergedLm).length > 0 ? mergedLm : base.lmScores,
+            formatif: incoming.formatif !== undefined ? incoming.formatif : base.formatif,
+            sumatif: incoming.sumatif !== undefined ? incoming.sumatif : base.sumatif,
+            ph1: incoming.ph1 !== undefined ? incoming.ph1 : base.ph1,
+            ph2: incoming.ph2 !== undefined ? incoming.ph2 : base.ph2,
+            ph3: incoming.ph3 !== undefined ? incoming.ph3 : base.ph3,
+            pts: incoming.pts !== undefined ? incoming.pts : base.pts,
+            pas: incoming.pas !== undefined ? incoming.pas : base.pas,
+            praktik: incoming.praktik !== undefined ? incoming.praktik : base.praktik,
+            sasNonTes: incoming.sasNonTes !== undefined ? incoming.sasNonTes : base.sasNonTes,
+            sasTes: incoming.sasTes !== undefined ? incoming.sasTes : base.sasTes,
+            naSumatifTp: incoming.naSumatifTp !== undefined ? incoming.naSumatifTp : base.naSumatifTp,
+            naSumatifLm: incoming.naSumatifLm !== undefined ? incoming.naSumatifLm : base.naSumatifLm,
+            naSumatifSas: incoming.naSumatifSas !== undefined ? incoming.naSumatifSas : base.naSumatifSas,
+            nilaiAkhir: incoming.nilaiAkhir > 0 ? incoming.nilaiAkhir : base.nilaiAkhir,
+            deskripsiTercapai: incoming.deskripsiTercapai || base.deskripsiTercapai,
+            deskripsiPerluPeningkatan: incoming.deskripsiPerluPeningkatan || base.deskripsiPerluPeningkatan,
+            deskripsiRapor: incoming.deskripsiRapor || base.deskripsiRapor
           });
+        };
+
+        for (const sheetName of wb.SheetNames) {
+          const lowerSheet = sheetName.toLowerCase();
+          // Lewati sheet khusus Data Siswa atau Petunjuk pada workbook multi-sheet
+          if (
+            lowerSheet === 'data siswa' ||
+            lowerSheet.includes('petunjuk') ||
+            lowerSheet.includes('panduan')
+          ) {
+            continue;
+          }
+
+          const ws = wb.Sheets[sheetName];
+          const sheetRows = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' });
+          if (!sheetRows || sheetRows.length < 2) continue;
+
+          const { headerIdx, matchedHeaders } = findHeaderRowIndex(sheetRows, [
+            ['nisn', 'no', 'nis'],
+            ['nama siswa', 'nama peserta didik', 'nama lengkap', 'nama'],
+            [
+              'tp 1', 'tp1', 'lm 1', 'lm1', 'non tes', 'nontes', 'formatif', 'sumatif',
+              'nilai pts', 'rapor pts', 'pts', 'pas', 'sas', 'nilai akhir', 'akhir', 'nilai',
+              'mata pelajaran', 'mapel', 'matematika', 'bahasa indonesia', 'ipas', 'pancasila', 'agama', 'pjok',
+              ...subjectCatalog.map((s) => cleanHeader(s.mataPelajaran)).filter(Boolean)
+            ]
+          ]);
+
+          const joinedHeaders = matchedHeaders.join(' ');
+          // Lewati sheet jika murni berisi biodata siswa tanpa kolom nilai
+          if (
+            (joinedHeaders.includes('tempat lahir') || joinedHeaders.includes('nama ayah')) &&
+            !joinedHeaders.includes('nilai') &&
+            !joinedHeaders.includes('formatif') &&
+            !joinedHeaders.includes('tp 1')
+          ) {
+            continue;
+          }
+
+          const nisnCol = findColumnIndex(matchedHeaders, ['nisn', 'nisn nis']);
+          const namaCol = findColumnIndex(
+            matchedHeaders,
+            ['nama siswa', 'nama peserta didik', 'nama lengkap', 'nama'],
+            ['ayah', 'ibu', 'wali', 'sekolah', 'kepala']
+          );
+          const kelasCol = findColumnIndex(matchedHeaders, ['kelas']);
+          const semCol = findColumnIndex(matchedHeaders, ['semester']);
+          const mapelCol = findColumnIndex(matchedHeaders, ['mata pelajaran', 'mapel']);
+          const formatifCol = findColumnIndex(matchedHeaders, ['nilai formatif 0 100', 'nilai formatif', 'formatif']);
+          const sumatifCol = findColumnIndex(matchedHeaders, ['nilai sumatif 0 100', 'nilai sumatif', 'sumatif'], ['na sumatif']);
+          const ph1Col = findColumnIndex(matchedHeaders, ['ph1', 'ph 1']);
+          const ph2Col = findColumnIndex(matchedHeaders, ['ph2', 'ph 2']);
+          const ph3Col = findColumnIndex(matchedHeaders, ['ph3', 'ph 3']);
+          const ptsCol = findColumnIndex(matchedHeaders, ['nilai pts 0 100', 'nilai pts', 'pts'], ['rapor pts']);
+          const pasCol = findColumnIndex(matchedHeaders, ['pas', 'sas', 'pas sas'], ['non tes', 'tes', 'na sumatif']);
+          const praktikCol = findColumnIndex(matchedHeaders, ['praktik', 'nilai praktik']);
+          const nonTesCol = findColumnIndex(matchedHeaders, ['non tes', 'nontes', 'sas non tes']);
+          const tesCol = findColumnIndex(matchedHeaders, ['tes', 'sas tes'], ['non tes', 'nontes']);
+          const naCol = findColumnIndex(matchedHeaders, ['nilai akhir rapor', 'nilai rapor pts', 'nilai akhir 0 100', 'nilai akhir', 'akhir', 'na']);
+          const predCol = findColumnIndex(matchedHeaders, ['predikat']);
+          const capaianCol = findColumnIndex(matchedHeaders, ['capaian kompetensi', 'capaian']);
+          const descTertinggiCol = findColumnIndex(matchedHeaders, ['deskripsi capaian tertinggi', 'capaian tertinggi']);
+          const descTerendahCol = findColumnIndex(matchedHeaders, ['deskripsi capaian terendah', 'capaian terendah']);
+          const descCol = findColumnIndex(matchedHeaders, ['deskripsi capaian pembelajaran', 'deskripsi capaian dari tp', 'deskripsi rapor', 'catatan kemajuan tengah semester', 'deskripsi', 'narasi']);
+
+          const tpCols = TP_COLUMN_KEYS.map((key, idx) => ({
+            key,
+            colIdx: findColumnIndex(matchedHeaders, [`tp ${idx + 1}`, `tp${idx + 1}`])
+          }));
+          const lmCols = LM_COLUMN_KEYS.map((key, idx) => ({
+            key,
+            colIdx: findColumnIndex(matchedHeaders, [`lm ${idx + 1}`, `lm${idx + 1}`])
+          }));
+
+          const hasNarrowScoreCols =
+            mapelCol >= 0 ||
+            formatifCol >= 0 ||
+            sumatifCol >= 0 ||
+            ptsCol >= 0 ||
+            pasCol >= 0 ||
+            naCol >= 0 ||
+            nonTesCol >= 0 ||
+            tesCol >= 0 ||
+            tpCols.some((t) => t.colIdx >= 0) ||
+            lmCols.some((l) => l.colIdx >= 0);
+
+          // Deteksi kolom Leger lebar (masing-masing kolom adalah 1 mata pelajaran)
+          const wideSubjectCols: { colIdx: number; mapel: string }[] = [];
+          if (!hasNarrowScoreCols || lowerSheet.includes('leger') || joinedHeaders.includes('total nilai') || joinedHeaders.includes('rata rata')) {
+            matchedHeaders.forEach((h, idx) => {
+              if (!h || idx === nisnCol || idx === namaCol || idx === kelasCol || idx === semCol) return;
+              if (['no', 'jk', 'rank', 'peringkat', 'peringkat kelas', 'total nilai', 'total', 'rata rata', 'predikat', 'jumlah nilai'].includes(h)) {
+                return;
+              }
+              const matchedSubject = matchSubjectFromText(h, subjectCatalog);
+              if (matchedSubject) {
+                wideSubjectCols.push({ colIdx: idx, mapel: matchedSubject.mataPelajaran });
+              }
+            });
+          }
+
+          const bannerMeta = resolveSheetBannerMetadata(
+            sheetRows,
+            sheetName,
+            subjectCatalog,
+            fallbackMapel,
+            currentKelas,
+            currentSemester
+          );
+
+          let startRow = headerIdx + 1;
+          while (startRow < sheetRows.length && startRow < headerIdx + 3 && isNumberingRow(sheetRows[startRow])) {
+            startRow++;
+          }
+
+          for (let r = startRow; r < sheetRows.length; r++) {
+            const row = sheetRows[r];
+            if (!row || row.length === 0) continue;
+
+            const rawNisnCell = parseStringCell(nisnCol >= 0 ? row[nisnCol] : (namaCol > 1 ? row[1] : ''));
+            const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : (nisnCol === 0 ? row[1] : row[2] || row[1]));
+            const lowerNama = nama.toLowerCase();
+            const lowerFirst = parseStringCell(row[0]).toLowerCase();
+
+            if (
+              (!rawNisnCell && !nama) ||
+              rawNisnCell.toLowerCase().includes('contoh') ||
+              lowerNama.includes('contoh') ||
+              lowerFirst === 'jumlah' ||
+              lowerFirst.startsWith('rata-rata') ||
+              lowerFirst.startsWith('daya serap') ||
+              lowerFirst.startsWith('ns ') ||
+              lowerNama === 'jumlah nilai' ||
+              lowerNama === 'rata-rata nilai'
+            ) {
+              continue;
+            }
+
+            const rawKelas = kelasCol >= 0 ? row[kelasCol] : bannerMeta.kelas;
+            const kelas = normalizeKelas(rawKelas, bannerMeta.kelas);
+            importedClassesSet.add(kelas);
+            const semester = semCol >= 0 ? normalizeSemester(row[semCol], bannerMeta.semester) : bannerMeta.semester;
+
+            const matchedStudent = resolveStudentForImport(studentCatalog, rawNisnCell, nama, kelas);
+            const effectiveNisn =
+              matchedStudent?.nisn ||
+              (!isPlaceholderNisn(rawNisnCell) && rawNisnCell ? rawNisnCell : `BLM_IMP_${r}`);
+            const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
+
+            // MODE A: Wide Leger (1 baris = banyak mata pelajaran)
+            if (wideSubjectCols.length >= 2) {
+              wideSubjectCols.forEach(({ colIdx, mapel }) => {
+                const scoreVal = parseOptionalScoreCell(row[colIdx]);
+                if (scoreVal === undefined) return;
+                const na = Math.round(scoreVal);
+                const tpResult = generateReportDescriptionFromTP(
+                  mapel,
+                  kelas,
+                  na,
+                  appContext.db?.tujuanPembelajaran || [],
+                  effectiveNama,
+                  matchedStudent?.agama,
+                  kkmSettings,
+                  matchedStudent?.bukuInduk?.namaPanggilan
+                );
+                const mapelObj = subjectCatalog.find((m) => m.mataPelajaran === mapel);
+                mergeScoreIntoMap({
+                  idNilai: buildUniqueScoreId(matchedStudent?.idSiswa || effectiveNisn, mapel, semester),
+                  idSiswa: matchedStudent?.idSiswa,
+                  tahunPelajaran: currentYear,
+                  semester,
+                  kelas,
+                  nisn: effectiveNisn,
+                  namaSiswa: effectiveNama,
+                  mataPelajaran: mapel,
+                  kkm: mapelObj?.kkm ?? 75,
+                  jumlahNilai: na,
+                  nilaiAkhir: na,
+                  predikat: getPredikatFromScore(na, kkmSettings?.kktpRanges),
+                  capaianKompetensi: getCapaianFromScore(na, kkmSettings?.kktpRanges),
+                  deskripsiTercapai: tpResult.deskripsiTercapai,
+                  deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan,
+                  deskripsiRapor: tpResult.deskripsiRapor
+                });
+              });
+              continue;
+            }
+
+            // MODE B: Tabel Nilai per Mapel (TP1..12, LM1..8, Formatif, Sumatif, PTS, PAS, NA)
+            const rawMapelStr = mapelCol >= 0 ? parseStringCell(row[mapelCol]) : '';
+            if (
+              rawMapelStr.toLowerCase().includes('jumlah nilai') ||
+              rawMapelStr.toLowerCase().includes('rata-rata')
+            ) {
+              continue;
+            }
+            const matchedSubject = rawMapelStr ? matchSubjectFromText(rawMapelStr, subjectCatalog) : undefined;
+            const mapel = matchedSubject?.mataPelajaran || rawMapelStr || bannerMeta.mapel;
+            const mapelObj = subjectCatalog.find((m) => m.mataPelajaran === mapel);
+
+            const formatif = formatifCol >= 0 ? parseOptionalScoreCell(row[formatifCol]) : undefined;
+            const sumatif = sumatifCol >= 0 ? parseOptionalScoreCell(row[sumatifCol]) : undefined;
+            const ph1 = ph1Col >= 0 ? parseOptionalScoreCell(row[ph1Col]) : undefined;
+            const ph2 = ph2Col >= 0 ? parseOptionalScoreCell(row[ph2Col]) : undefined;
+            const ph3 = ph3Col >= 0 ? parseOptionalScoreCell(row[ph3Col]) : undefined;
+            const pts = ptsCol >= 0 ? parseOptionalScoreCell(row[ptsCol]) : undefined;
+            const pas = pasCol >= 0 ? parseOptionalScoreCell(row[pasCol]) : undefined;
+            const praktik = praktikCol >= 0 ? parseOptionalScoreCell(row[praktikCol]) : undefined;
+
+            const tpScores: Record<string, number | undefined> = {};
+            tpCols.forEach(({ key, colIdx }) => {
+              if (colIdx >= 0) {
+                const v = parseOptionalScoreCell(row[colIdx]);
+                if (v !== undefined) tpScores[key] = v;
+              }
+            });
+            const lmScores: Record<string, number | undefined> = {};
+            lmCols.forEach(({ key, colIdx }) => {
+              if (colIdx >= 0) {
+                const v = parseOptionalScoreCell(row[colIdx]);
+                if (v !== undefined) lmScores[key] = v;
+              }
+            });
+            const sasNonTes = nonTesCol >= 0 ? parseOptionalScoreCell(row[nonTesCol]) : undefined;
+            const sasTes = tesCol >= 0 ? parseOptionalScoreCell(row[tesCol]) : undefined;
+
+            const freeInputObj = {
+              formatif,
+              sumatif,
+              ph1,
+              ph2,
+              ph3,
+              pts,
+              pas,
+              praktik,
+              tpScores: Object.keys(tpScores).length > 0 ? tpScores : undefined,
+              lmScores: Object.keys(lmScores).length > 0 ? lmScores : undefined,
+              sasNonTes,
+              sasTes
+            };
+
+            const explicitNa = naCol >= 0 ? parseOptionalScoreCell(row[naCol]) : undefined;
+            const hasAnyNumericInput =
+              explicitNa !== undefined ||
+              formatif !== undefined ||
+              sumatif !== undefined ||
+              ph1 !== undefined ||
+              ph2 !== undefined ||
+              ph3 !== undefined ||
+              pts !== undefined ||
+              pas !== undefined ||
+              praktik !== undefined ||
+              sasNonTes !== undefined ||
+              sasTes !== undefined ||
+              Object.keys(tpScores).length > 0 ||
+              Object.keys(lmScores).length > 0;
+
+            if (!hasAnyNumericInput && !descCol && !descTertinggiCol) {
+              continue;
+            }
+
+            const useKm = hasKurikulumMerdekaInputs(freeInputObj);
+            const matchedTps = getMatchedTpsForSubjectAndStudent(
+              mapel,
+              kelas,
+              appContext.db?.tujuanPembelajaran || [],
+              matchedStudent?.agama
+            );
+            const lmTitles = resolveLingkupMateriTitles(
+              appContext.db?.lingkupMateriTitles,
+              kelas,
+              mapel,
+              matchedStudent?.agama
+            );
+            const callName = matchedStudent?.bukuInduk?.namaPanggilan
+              ? matchedStudent.bukuInduk.namaPanggilan
+              : effectiveNama;
+            const kmSummary = useKm
+              ? calculateKurikulumMerdekaScores(freeInputObj, matchedTps, mapel, lmTitles, kkmSettings, callName)
+              : null;
+            const summary = calculateScoreSummaryFromFreeInputs(freeInputObj, SCORE_INPUT_FIELDS);
+
+            // Jika format PTS, hitung rata-rata Formatif & PTS apabila nilaiAkhir tidak eksplisit
+            let fallbackNa = summary.nilaiAkhir;
+            if (effectiveTemplateId === 'template_nilai_pts' && fallbackNa === 0) {
+              const ptsParts = [formatif, pts].filter((v): v is number => typeof v === 'number');
+              if (ptsParts.length > 0) {
+                fallbackNa = Math.round(ptsParts.reduce((a, b) => a + b, 0) / ptsParts.length);
+              }
+            }
+
+            const na =
+              explicitNa !== undefined
+                ? Math.round(explicitNa)
+                : kmSummary
+                ? kmSummary.nilaiAkhir
+                : fallbackNa;
+            const hasScore = (kmSummary ? kmSummary.filledCount > 0 : summary.filledCount > 0) || na > 0;
+            if (!hasScore && effectiveTemplateId !== 'template_rapor_akhir') continue;
+
+            const tpResult = hasScore
+              ? generateReportDescriptionFromTP(
+                  mapel,
+                  kelas,
+                  na,
+                  appContext.db?.tujuanPembelajaran || [],
+                  effectiveNama,
+                  matchedStudent?.agama,
+                  kkmSettings,
+                  matchedStudent?.bukuInduk?.namaPanggilan
+                )
+              : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
+
+            const predikat = getPredikatFromScore(na, kkmSettings?.kktpRanges);
+            const capaian = getCapaianFromScore(na, kkmSettings?.kktpRanges);
+            const rawDescTertinggi = descTertinggiCol >= 0 && row[descTertinggiCol] ? parseStringCell(row[descTertinggiCol]) : '';
+            const rawDescTerendah = descTerendahCol >= 0 && row[descTerendahCol] ? parseStringCell(row[descTerendahCol]) : '';
+            const rawDesc = descCol >= 0 && row[descCol] ? parseStringCell(row[descCol]) : '';
+            const deskripsiTercapai = rawDescTertinggi || kmSummary?.deskripsiTercapai || tpResult.deskripsiTercapai || '';
+            const deskripsiPerluPeningkatan = rawDescTerendah || kmSummary?.deskripsiPerluPeningkatan || tpResult.deskripsiPerluPeningkatan || '';
+            const deskripsi =
+              rawDesc ||
+              kmSummary?.deskripsiRapor ||
+              (deskripsiTercapai && deskripsiPerluPeningkatan
+                ? `${deskripsiTercapai} ${deskripsiPerluPeningkatan}`
+                : tpResult.deskripsiRapor);
+
+            mergeScoreIntoMap({
+              idNilai: buildUniqueScoreId(matchedStudent?.idSiswa || effectiveNisn, mapel, semester),
+              idSiswa: matchedStudent?.idSiswa,
+              tahunPelajaran: currentYear,
+              semester,
+              kelas,
+              nisn: effectiveNisn,
+              namaSiswa: effectiveNama,
+              mataPelajaran: mapel,
+              kkm: mapelObj?.kkm ?? 75,
+              ...freeInputObj,
+              naSumatifTp: kmSummary?.naSumatifTp,
+              naSumatifLm: kmSummary?.naSumatifLm,
+              naSumatifSas: kmSummary?.naSumatifSas,
+              jumlahNilai: kmSummary ? kmSummary.jumlahNilai : (summary.jumlahNilai || na),
+              nilaiAkhir: na,
+              predikat: (predCol >= 0 && row[predCol] ? parseStringCell(row[predCol]) : predikat) as any,
+              capaianKompetensi: (capaianCol >= 0 && row[capaianCol] ? parseStringCell(row[capaianCol]) : capaian) as any,
+              deskripsiTercapai: deskripsiTercapai || deskripsi,
+              deskripsiPerluPeningkatan,
+              deskripsiRapor: deskripsi
+            });
+          }
         }
 
+        const scoresToSave = Array.from(mergedScoreMap.values());
         if (scoresToSave.length === 0) {
           return {
             success: false,
-            templateId: 'template_nilai',
-            templateName: 'Nilai Akademik',
+            templateId: effectiveTemplateId,
+            templateName: 'Nilai Siswa',
             importedCount: 0,
-            message: 'Tidak ada baris nilai yang dapat diimpor.'
+            message: 'Tidak ada baris nilai siswa yang valid ditemukan di file. Pastikan terdapat kolom Nama Siswa/NISN dan minimal satu kolom nilai.'
           };
         }
 
         appContext.bulkSaveNilai(scoresToSave);
+        const importedMapelsCount = new Set(scoresToSave.map((s) => s.mataPelajaran)).size;
+        const importedStudentsCount = new Set(scoresToSave.map((s) => s.idSiswa || s.nisn)).size;
         return {
           success: true,
-          templateId: 'template_nilai_akademik',
-          templateName: 'Nilai Akademik & Rapor',
+          templateId: effectiveTemplateId,
+          templateName: effectiveTemplateId === 'template_nilai_pts' ? 'Nilai Rapor PTS' : 'Nilai Akademik & Rapor',
           importedCount: scoresToSave.length,
-          message: `Berhasil mengimpor ${scoresToSave.length} data nilai akademik & capaian rapor!`
+          importedClasses: Array.from(importedClassesSet),
+          message: `Berhasil mengimpor ${scoresToSave.length} data nilai (${importedStudentsCount} siswa, ${importedMapelsCount} mata pelajaran)!`
         };
       }
 
@@ -1009,7 +1492,7 @@ export async function parseAndImportTemplate(
             (n: AcademicScore) =>
               ((matchedStudent?.idSiswa && n.idSiswa === matchedStudent.idSiswa) ||
                 (!isPlaceholderNisn(n.nisn) && n.nisn === effectiveNisn)) &&
-              n.mataPelajaran === mapel &&
+              matchesCanonicalSubject(n.mataPelajaran, mapel) &&
               n.semester === currentSemester
           );
           const parsedNa = naCol >= 0 ? parseOptionalScoreCell(row[naCol]) : undefined;
@@ -1033,7 +1516,7 @@ export async function parseAndImportTemplate(
 
           descUpdates.push({
             ...(existingScore || {}),
-            idNilai: existingScore?.idNilai || `N_${matchedStudent?.idSiswa || effectiveNisn}_${mapel.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 8)}_${currentSemester}`,
+            idNilai: existingScore?.idNilai || buildUniqueScoreId(matchedStudent?.idSiswa || effectiveNisn, mapel, currentSemester),
             idSiswa: matchedStudent?.idSiswa || existingScore?.idSiswa,
             tahunPelajaran: currentYear,
             semester: currentSemester,
@@ -1097,23 +1580,28 @@ export async function parseAndImportTemplate(
           const row = rawRows[r];
           if (!row || row.length === 0) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          if (!nisn || nisn.toLowerCase().includes('contoh')) continue;
-
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
           const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
+          if ((!rawNisn && !nama) || rawNisn.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
+
           const rawKelas = kelasCol >= 0 ? row[kelasCol] : currentKelas;
           const kelas = normalizeKelas(rawKelas, currentKelas);
           const semester = semCol >= 0 ? normalizeSemester(row[semCol], currentSemester) : currentSemester;
+
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, kelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `BLM_ATT_${r}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
 
           const sakit = sakitCol >= 0 ? parseNumberCell(row[sakitCol], 0) : 0;
           const izin = izinCol >= 0 ? parseNumberCell(row[izinCol], 0) : 0;
           const alpa = alpaCol >= 0 ? parseNumberCell(row[alpaCol], 0) : 0;
 
           attendancesToSave.push({
-            id: `ATT_${nisn}_${semester}`,
-            nisn,
-            namaSiswa: nama || 'Siswa',
-            kelas,
+            id: `ATT_${matchedStudent?.idSiswa || effectiveNisn}_${semester}`,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: matchedStudent?.kelas || kelas,
             semester,
             tahunPelajaran: currentYear,
             sakit,
@@ -1175,13 +1663,17 @@ export async function parseAndImportTemplate(
           const row = rawRows[r];
           if (!row || row.length === 0) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          if (!nisn || nisn.toLowerCase().includes('contoh')) continue;
-
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
           const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
+          if ((!rawNisn && !nama) || rawNisn.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
+
           const rawKelas = kelasCol >= 0 ? row[kelasCol] : currentKelas;
           const kelas = normalizeKelas(rawKelas, currentKelas);
           const semester = semCol >= 0 ? normalizeSemester(row[semCol], currentSemester) : currentSemester;
+
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, kelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `BLM_EKS_${r}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
 
           const jenis = parseStringCell(ekskulCol >= 0 ? row[ekskulCol] : 'Pramuka Siaga/Penggalang', 'Pramuka');
           const predikat = parseStringCell(predCol >= 0 ? row[predCol] : 'Baik', 'Baik') as any;
@@ -1189,9 +1681,10 @@ export async function parseAndImportTemplate(
 
           ekskulList.push({
             id: `EKS_${Date.now()}_${ekskulList.length}`,
-            nisn,
-            namaSiswa: nama || 'Siswa',
-            kelas,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: matchedStudent?.kelas || kelas,
             semester,
             tahunPelajaran: currentYear,
             jenisEkstrakurikuler: jenis,
@@ -1249,10 +1742,10 @@ export async function parseAndImportTemplate(
           const row = rawRows[r];
           if (!row || row.length === 0) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          if (!nisn || nisn.toLowerCase().includes('contoh')) continue;
-
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
           const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
+          if ((!rawNisn && !nama) || rawNisn.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
+
           const rawKelas = kelasCol >= 0 ? row[kelasCol] : currentKelas;
           const kelas = normalizeKelas(rawKelas, currentKelas);
           const semester = semCol >= 0 ? normalizeSemester(row[semCol], currentSemester) : currentSemester;
@@ -1260,11 +1753,16 @@ export async function parseAndImportTemplate(
 
           if (!catatan || catatan.length < 3) continue;
 
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, kelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `BLM_NOTE_${r}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
+
           catatanList.push({
-            id: `NOTE_${nisn}_${semester}`,
-            nisn,
-            namaSiswa: nama || 'Siswa',
-            kelas,
+            id: `NOTE_${matchedStudent?.idSiswa || effectiveNisn}_${semester}`,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: matchedStudent?.kelas || kelas,
             semester,
             tahunPelajaran: currentYear,
             catatanWaliKelas: catatan
@@ -1323,17 +1821,21 @@ export async function parseAndImportTemplate(
           if (!row || row.length === 0) continue;
 
           const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
-          if (!nama || nama.toLowerCase().includes('contoh')) continue;
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : '');
+          if ((!nama && !rawNisn) || nama.toLowerCase().includes('contoh')) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : `009876543${piagamList.length}`);
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, currentKelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `009876543${piagamList.length}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
           const nomor = parseStringCell(noCol >= 0 ? row[noCol] : `421.2/SDN-BALIL/PG/${Date.now().toString().slice(-4)}`);
 
           piagamList.push({
             idPiagam: `PIAGAM_${Date.now()}_${piagamList.length}`,
             nomorPiagam: nomor,
-            nisn,
-            namaSiswa: nama,
-            kelas: currentKelas,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: matchedStudent?.kelas || currentKelas,
             semester: currentSemester,
             tahunPelajaran: currentYear,
             kategoriPrestasi: parseStringCell(katCol >= 0 ? row[katCol] : 'Akademik'),
@@ -1597,10 +2099,14 @@ export async function parseAndImportTemplate(
           const row = rawRows[r];
           if (!row || row.length === 0) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          if (!nisn || nisn.toLowerCase().includes('contoh')) continue;
-
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
           const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : row[2]);
+          if ((!rawNisn && !nama) || rawNisn.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
+
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, currentKelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `BLM_P5_${r}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
+
           const rawCap = parseStringCell(capCol >= 0 ? row[capCol] : 'BSH').toUpperCase();
           let capaian: P5Predicate = 'BSH';
           if (rawCap.includes('SB') || rawCap.includes('SANGAT')) capaian = 'SB';
@@ -1612,11 +2118,12 @@ export async function parseAndImportTemplate(
           const elemen = parseStringCell(elemCol >= 0 ? row[elemCol] : 'Mengenal dan menghargai budaya');
 
           p5Scores.push({
-            id: buildUniqueP5ScoreId(activeProjekId, nisn, dimensi),
+            id: buildUniqueP5ScoreId(activeProjekId, effectiveNisn, dimensi),
             idProjek: activeProjekId,
-            nisn,
-            namaSiswa: nama || 'Siswa',
-            kelas: currentKelas,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: matchedStudent?.kelas || currentKelas,
             semester: currentSemester,
             tahunPelajaran: currentYear,
             dimensi,
@@ -1671,8 +2178,14 @@ export async function parseAndImportTemplate(
           const row = rawRows[r];
           if (!row || row.length === 0) continue;
 
-          const nisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
-          if (!nisn || nisn.toLowerCase().includes('contoh')) continue;
+          const rawNisn = parseStringCell(nisnCol >= 0 ? row[nisnCol] : row[1]);
+          const nama = parseStringCell(namaCol >= 0 ? row[namaCol] : 'Siswa');
+          if ((!rawNisn && !nama) || rawNisn.toLowerCase().includes('contoh') || nama.toLowerCase().includes('contoh')) continue;
+
+          const matchedStudent = resolveStudentForImport(appContext.db?.siswa || [], rawNisn, nama, currentKelas);
+          const effectiveNisn = matchedStudent?.nisn || (!isPlaceholderNisn(rawNisn) ? rawNisn : `BLM_DEC_${r}`);
+          const effectiveNama = matchedStudent?.namaSiswa || nama || 'Siswa';
+          const effectiveKelas = matchedStudent?.kelas || currentKelas;
 
           const rawStatus = parseStringCell(statCol >= 0 ? row[statCol] : 'Naik Kelas');
           let status: 'Naik Kelas' | 'Tinggal di Kelas' | 'Lulus' | 'Belum Ditetapkan' = 'Naik Kelas';
@@ -1681,10 +2194,11 @@ export async function parseAndImportTemplate(
           else if (rawStatus.toLowerCase().includes('belum')) status = 'Belum Ditetapkan';
 
           decisions.push({
-            id: `DEC_${nisn}_${currentKelas}_${currentSemester}`,
-            nisn,
-            namaSiswa: parseStringCell(namaCol >= 0 ? row[namaCol] : 'Siswa'),
-            kelas: currentKelas,
+            id: `DEC_${matchedStudent?.idSiswa || effectiveNisn}_${effectiveKelas}_${currentSemester}`,
+            idSiswa: matchedStudent?.idSiswa,
+            nisn: effectiveNisn,
+            namaSiswa: effectiveNama,
+            kelas: effectiveKelas,
             semester: currentSemester,
             tahunPelajaran: currentYear,
             statusKeputusan: status,
@@ -1711,71 +2225,6 @@ export async function parseAndImportTemplate(
           templateName: 'Keputusan Kenaikan / Kelulusan',
           importedCount: decisions.length,
           message: `Berhasil mengimpor keputusan rapor untuk ${decisions.length} siswa!`
-        };
-      }
-
-      // 17. DATA KELAS (ROMBEL)
-      case 'template_kelas': {
-        const { headerIdx, matchedHeaders } = findHeaderRowIndex(rawRows, [
-          ['kelas', 'nama kelas'],
-          ['fase'],
-          ['wali kelas', 'wali']
-        ]);
-
-        const kelasCol = findColumnIndex(matchedHeaders, ['nama kelas', 'kelas']);
-        const faseCol = findColumnIndex(matchedHeaders, ['fase']);
-        const waliCol = findColumnIndex(matchedHeaders, ['wali kelas', 'wali']);
-
-        const classesToSave: ClassData[] = [];
-        let startRow = headerIdx + 1;
-        if (startRow < rawRows.length && isNumberingRow(rawRows[startRow])) {
-          startRow++;
-        }
-
-        for (let r = startRow; r < rawRows.length; r++) {
-          const row = rawRows[r];
-          if (!row || row.length === 0) continue;
-
-          const rawKelas = parseStringCell(kelasCol >= 0 ? row[kelasCol] : row[1]);
-          if (!rawKelas || rawKelas.toLowerCase().includes('contoh')) continue;
-
-          const kelas = normalizeKelas(rawKelas, 'IV');
-          const fase = (faseCol >= 0 && row[faseCol] ? String(row[faseCol]).toUpperCase().trim() : getFaseFromKelas(kelas)) as FaseType;
-          const wali = parseStringCell(waliCol >= 0 ? row[waliCol] : 'Wali Kelas');
-
-          classesToSave.push({
-            idKelas: `K00${classesToSave.length + 1}`,
-            namaKelas: kelas,
-            fase,
-            waliKelas: wali,
-            tahunPelajaran: currentYear,
-            semester: currentSemester,
-            jumlahSiswa: 0
-          });
-        }
-
-        if (classesToSave.length === 0) {
-          return {
-            success: false,
-            templateId: 'template_kelas',
-            templateName: 'Data Rombongan Belajar',
-            importedCount: 0,
-            message: 'Tidak ada baris data kelas yang dapat diimpor.'
-          };
-        }
-
-        if (appContext.bulkSaveKelas) {
-          appContext.bulkSaveKelas(classesToSave);
-        } else {
-          classesToSave.forEach((k) => appContext.saveKelas(k));
-        }
-
-        return {
-          success: true,
-          templateId: 'template_kelas',
-          templateName: 'Data Kelas (Rombongan Belajar)',
-          importedCount: classesToSave.length,
-          message: `Berhasil mengimpor ${classesToSave.length} rombongan belajar ke sistem sekolah!`
         };
       }
 

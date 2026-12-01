@@ -41,35 +41,35 @@ export const AVAILABLE_FONTS: FontOption[] = [
   {
     id: 'times',
     name: 'Times New Roman',
-    family: '"Times New Roman", Times, Georgia, serif',
+    family: '"Times New Roman", "Tinos", Times, Georgia, serif',
     description: 'Standar resmi kedinasan & Kemdikbudristek',
     badge: 'Standar Resmi'
   },
   {
     id: 'arial',
     name: 'Arial',
-    family: 'Arial, Helvetica, sans-serif',
+    family: 'Arial, "Arimo", Helvetica, sans-serif',
     description: 'Modern, bersih, jelas dan sangat mudah dibaca',
     badge: 'Modern'
   },
   {
     id: 'bookman',
     name: 'Bookman Old Style',
-    family: '"Bookman Old Style", Georgia, "Times New Roman", serif',
+    family: '"Bookman Old Style", "Lora", Georgia, "Tinos", serif',
     description: 'Klasik formal dokumen ijazah & piagam negara',
     badge: 'Klasik'
   },
   {
     id: 'georgia',
     name: 'Georgia',
-    family: 'Georgia, "Times New Roman", serif',
+    family: 'Georgia, "Lora", "Times New Roman", "Tinos", serif',
     description: 'Serif berbobot elegan dengan kontras jelas',
     badge: 'Elegan'
   },
   {
     id: 'tahoma',
     name: 'Tahoma',
-    family: 'Tahoma, Geneva, Verdana, sans-serif',
+    family: 'Tahoma, "Carlito", Geneva, Verdana, sans-serif',
     description: 'Rapat, terstruktur rapi untuk tabel nilai',
     badge: 'Kompak'
   },
@@ -83,7 +83,7 @@ export const AVAILABLE_FONTS: FontOption[] = [
   {
     id: 'trebuchet',
     name: 'Trebuchet MS',
-    family: '"Trebuchet MS", "Segoe UI", Arial, sans-serif',
+    family: '"Trebuchet MS", "Arimo", "Segoe UI", Arial, sans-serif',
     description: 'Tegas, modern kontemporer untuk laporan sekolah',
     badge: 'Tegas'
   }
@@ -145,12 +145,18 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
     setPaperMarginPreset,
     paperMargins,
     setPaperMargins,
+    printScale,
+    setPrintScale,
+    paperWidthPercent,
+    setPaperWidthPercent,
+    printLogoScale,
+    setPrintLogoScale,
     showSaveNotification,
     actionToolbarMode
   } = useApp();
 
-  // Mode lokal: 'full' | 'compact' | 'hidden'
-  const [localMode, setLocalMode] = useState<'full' | 'compact' | 'hidden'>('compact');
+  // Mode lokal: 'full' | 'compact' | 'hidden' (default 'hidden' agar bar atas tetap ramping)
+  const [localMode, setLocalMode] = useState<'full' | 'compact' | 'hidden'>('hidden');
   const [activeRibbonTab, setActiveRibbonTab] = useState<'font' | 'layout'>('font');
 
   const effectiveMode =
@@ -197,6 +203,16 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
     });
   };
 
+  const stepMargin = (side: 'top' | 'bottom' | 'left' | 'right', delta: number) => {
+    const next = Math.max(0, Math.min(60, (paperMargins[side] ?? 0) + delta));
+    setPaperMargins({
+      ...paperMargins,
+      [side]: next
+    });
+    const labels = { top: 'Atas', bottom: 'Bawah', left: 'Kiri', right: 'Kanan' };
+    showSaveNotification(`Margin ${labels[side]} diatur ke ${next} mm`);
+  };
+
   const applyCustomMarginPreset = (
     top: number,
     bottom: number,
@@ -218,8 +234,11 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
     setPaperSize('F4');
     setPaperOrientation('portrait');
     setPaperMarginPreset('standar');
+    setPrintScale(100);
+    setPaperWidthPercent(100);
+    setPrintLogoScale(100);
     showSaveNotification(
-      'Pengaturan Huruf & Kertas direset ke Standar Resmi (Times New Roman 11pt, F4 Portrait)'
+      'Pengaturan Huruf, Logo & Kertas direset ke Standar Resmi (Times New Roman 11pt, Logo 100%, F4 Portrait, Lebar 100%)'
     );
   };
 
@@ -227,72 +246,73 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
     AVAILABLE_FONTS.find((f) => f.name.toLowerCase() === printFontFamily.toLowerCase()) ||
     AVAILABLE_FONTS[0];
 
-  // 1. HIDDEN MODE
+  // 1. HIDDEN MODE (Super Ramping 1 Baris)
   if (effectiveMode === 'hidden') {
     return (
       <div
-        className={`bg-amber-50/70 hover:bg-amber-50 border border-dashed border-amber-300 rounded-xl px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 no-print transition-all shadow-2xs ${className}`}
+        className={`bg-amber-50/70 hover:bg-amber-50 border border-dashed border-amber-300 rounded-xl px-2.5 py-1 flex flex-wrap items-center justify-between gap-2 no-print transition-all shadow-2xs ${className}`}
       >
-        <div className="flex items-center gap-2 text-xs text-slate-700 flex-wrap">
-          <Type size={14} className="text-amber-700" />
-          <span className="font-extrabold text-slate-800">Huruf &amp; Kertas Print:</span>
-          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-slate-800 border border-amber-200">
+        <div className="flex items-center gap-1.5 text-[11px] text-slate-700 flex-wrap">
+          <Type size={13} className="text-amber-700" />
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-white text-slate-800 border border-amber-200">
             {printFontFamily} {printFontSize}
           </span>
-          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-indigo-800 border border-indigo-200">
-            {paperSize} • {paperOrientation === 'portrait' ? 'Vertikal (Portrait)' : 'Horizontal (Landscape)'} ({displayPaperWidth}×{displayPaperHeight}mm) • Margin{' '}
-            {paperMargins.top}/{paperMargins.right}/{paperMargins.bottom}/{paperMargins.left}mm
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-white text-indigo-800 border border-indigo-200">
+            {paperSize} • {paperOrientation === 'portrait' ? 'Vertikal' : 'Horizontal'} ({displayPaperWidth}×{displayPaperHeight}mm) • Lebar {paperWidthPercent}%
           </span>
         </div>
 
-        <div className="ml-auto flex items-center justify-end gap-1.5">
+        <div className="ml-auto flex items-center justify-end gap-1">
           <button
             type="button"
             onClick={handleResetAll}
-            className="px-2 py-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center w-7 h-7 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer"
             title="Reset Huruf & Kertas ke Standar Resmi"
+            aria-label="Reset Standar"
           >
-            <RotateCcw size={11} />
+            <RotateCcw size={13} />
           </button>
           <button
             type="button"
             onClick={() => setLocalMode('compact')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center justify-center w-7 h-7 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-all shadow-xs cursor-pointer"
+            title="Tampilkan Pengaturan Huruf & Kertas"
+            aria-label="Tampilkan Pengaturan Huruf & Kertas"
           >
-            <Eye size={12} />
-            <span>Tampilkan Pengaturan Huruf &amp; Kertas</span>
+            <Eye size={14} />
           </button>
           <button
             type="button"
             onClick={() => setLocalMode('full')}
-            className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs rounded-lg border border-slate-200 cursor-pointer"
-            title="Buka penuh"
+            className="inline-flex items-center justify-center w-7 h-7 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-200 cursor-pointer"
+            title="Buka Pengaturan Lengkap"
+            aria-label="Buka Pengaturan Lengkap"
           >
-            <Maximize2 size={12} />
+            <Maximize2 size={13} />
           </button>
         </div>
       </div>
     );
   }
 
-  // 2. COMPACT RIBBON MODE (Huruf + Paragraf + Page Setup dalam satu panel rapi)
+  // 2. COMPACT RIBBON MODE (Huruf + Paragraf + Page Setup ringkas)
   if (effectiveMode === 'compact') {
     return (
       <div
-        className={`bg-gradient-to-r from-slate-50 via-white to-indigo-50/70 border border-slate-300 rounded-2xl p-3 shadow-xs no-print transition-all space-y-2.5 ${className}`}
+        className={`bg-gradient-to-r from-slate-50 via-white to-indigo-50/70 border border-slate-300 rounded-2xl px-3 py-2 shadow-xs no-print transition-all space-y-2 ${className}`}
       >
-        {/* Baris 1: Pengaturan Huruf & Paragraf (Seperti Ribbon Word: Font, Size, A+, A-, B, I, Align, Spasi) */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex items-center gap-1.5 text-xs font-black text-slate-800 mr-1">
-              <div className="p-1.5 rounded-lg bg-blue-600 text-white shadow-2xs">
-                <Type size={14} />
-              </div>
-              <span>Huruf &amp; Paragraf:</span>
+        {/* Baris 1: Pengaturan Huruf & Paragraf */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              className="p-1.5 rounded-lg bg-blue-600 text-white shadow-2xs"
+              title="Pengaturan Huruf & Paragraf"
+            >
+              <Type size={14} />
             </div>
 
             {/* Font Family */}
-            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-slate-300 shadow-2xs">
+            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-300 shadow-2xs">
               <Baseline size={13} className="text-blue-600 shrink-0" />
               <select
                 value={printFontFamily}
@@ -300,7 +320,7 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
                   setPrintFontFamily(e.target.value);
                   showSaveNotification(`Bentuk huruf diubah ke ${e.target.value}`);
                 }}
-                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-hidden cursor-pointer max-w-[155px]"
+                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-hidden cursor-pointer max-w-[140px]"
                 style={{ fontFamily: getReportFontCssStack(printFontFamily) }}
                 title="Pilih Bentuk Huruf (Font)"
               >
@@ -313,7 +333,7 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
             </div>
 
             {/* Font Size */}
-            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-slate-300 shadow-2xs">
+            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-300 shadow-2xs">
               <Sliders size={13} className="text-indigo-600 shrink-0" />
               <select
                 value={printFontSize}
@@ -332,110 +352,125 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
               </select>
             </div>
 
-            {/* Aˇ dan A^ (Perkecil & Perbesar Huruf hingga 24pt) */}
-            <div className="inline-flex items-center rounded-xl bg-white border border-slate-300 shadow-2xs p-0.5">
+            {/* Aˇ dan A^ (Perkecil & Perbesar Huruf) */}
+            <div className="inline-flex items-center rounded-lg bg-white border border-slate-300 shadow-2xs p-0.5">
               <button
                 type="button"
                 onClick={() => changeSizeStep('down')}
-                className="px-2 py-1 hover:bg-slate-100 text-slate-700 font-black text-xs rounded-lg transition-colors cursor-pointer"
+                className="w-7 h-7 inline-flex items-center justify-center hover:bg-slate-100 text-slate-700 font-black text-xs rounded-md transition-colors cursor-pointer"
                 title="Perkecil huruf"
+                aria-label="Perkecil huruf"
               >
-                Aˇ
+                A-
               </button>
               <div className="h-3.5 w-px bg-slate-200" />
               <button
                 type="button"
                 onClick={() => changeSizeStep('up')}
-                className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 font-black text-xs rounded-lg transition-colors cursor-pointer"
+                className="w-7 h-7 inline-flex items-center justify-center bg-blue-50 hover:bg-blue-100 text-blue-800 font-black text-xs rounded-md transition-colors cursor-pointer"
                 title="Perbesar huruf (sampai 24pt)"
+                aria-label="Perbesar huruf"
               >
-                A^ Besar
+                A+
               </button>
             </div>
 
-            {/* Pilihan Cepat Ukuran Huruf Besar */}
-            <div className="hidden xl:inline-flex items-center gap-0.5 bg-white px-1.5 py-0.5 rounded-xl border border-slate-300 shadow-2xs">
-              {['11pt', '12pt', '14pt', '16pt', '18pt', '20pt'].map((szQuick) => (
-                <button
-                  key={szQuick}
-                  type="button"
-                  onClick={() => {
-                    setPrintFontSize(szQuick);
-                    showSaveNotification(`Ukuran huruf diatur ke ${szQuick}`);
-                  }}
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition-colors ${
-                    printFontSize === szQuick
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                  title={`Atur ukuran huruf ke ${szQuick}`}
-                >
-                  {szQuick.replace('pt', '')}
-                </button>
-              ))}
+            {/* Perkecil & Perbesar Logo */}
+            <div className="inline-flex items-center rounded-lg bg-white border border-slate-300 shadow-2xs p-0.5" title="Ukuran Logo Rapor">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = Math.max(50, printLogoScale - 10);
+                  setPrintLogoScale(next);
+                  showSaveNotification(`Ukuran logo rapor dikecilkan ke ${next}%`);
+                }}
+                className="px-1.5 h-7 inline-flex items-center justify-center hover:bg-slate-100 text-slate-700 font-bold text-[10px] rounded-md transition-colors cursor-pointer"
+                title="Perkecil logo di dalam rapor"
+                aria-label="Perkecil logo"
+              >
+                Logo-
+              </button>
+              <span className="px-1 text-[10px] font-black text-emerald-800">{printLogoScale}%</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = Math.min(200, printLogoScale + 10);
+                  setPrintLogoScale(next);
+                  showSaveNotification(`Ukuran logo rapor dibesarkan ke ${next}%`);
+                }}
+                className="px-1.5 h-7 inline-flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[10px] rounded-md transition-colors cursor-pointer"
+                title="Perbesar logo di dalam rapor"
+                aria-label="Perbesar logo"
+              >
+                Logo+
+              </button>
             </div>
 
             {/* Bold & Italic */}
-            <div className="inline-flex items-center rounded-xl bg-white border border-slate-300 shadow-2xs p-0.5 gap-0.5">
+            <div className="inline-flex items-center rounded-lg bg-white border border-slate-300 shadow-2xs p-0.5 gap-0.5">
               <button
                 type="button"
                 onClick={() => setPrintTextBold(!printTextBold)}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   printTextBold ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
                 }`}
-                title="Tebalkan teks isi tabel (Bold)"
+                title="Tebalkan teks (Bold)"
+                aria-label="Bold"
               >
                 <Bold size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => setPrintTextItalic(!printTextItalic)}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   printTextItalic ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
                 }`}
-                title="Miringkan teks isi rapor (Italic)"
+                title="Miringkan teks (Italic)"
+                aria-label="Italic"
               >
                 <Italic size={13} />
               </button>
             </div>
 
             {/* Perataan Paragraf */}
-            <div className="inline-flex items-center rounded-xl bg-white border border-slate-300 shadow-2xs p-0.5 gap-0.5">
+            <div className="inline-flex items-center rounded-lg bg-white border border-slate-300 shadow-2xs p-0.5 gap-0.5">
               <button
                 type="button"
                 onClick={() => setPrintTextAlign('left')}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   printTextAlign === 'left' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
                 title="Rata Kiri (Align Left)"
+                aria-label="Rata Kiri"
               >
                 <AlignLeft size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => setPrintTextAlign('justify')}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   printTextAlign === 'justify' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
                 title="Rata Kanan-Kiri (Justify)"
+                aria-label="Justify"
               >
                 <AlignJustify size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => setPrintTextAlign('center')}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   printTextAlign === 'center' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
                 title="Rata Tengah (Center)"
+                aria-label="Rata Tengah"
               >
                 <AlignCenter size={13} />
               </button>
             </div>
 
             {/* Spasi Baris */}
-            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-slate-300 shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-500">Spasi:</span>
+            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-300 shadow-2xs">
               <select
                 value={printLineHeight}
                 onChange={(e) => {
@@ -453,191 +488,231 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
             </div>
           </div>
 
-          {/* Kontrol kanan: Reset, Perluas, Hilangkan */}
-          <div className="ml-auto flex items-center gap-1.5">
+          {/* Kontrol kanan: Reset, Perluas, Hilangkan (Ikon Saja) */}
+          <div className="ml-auto flex items-center gap-1">
             <button
               type="button"
               onClick={handleResetAll}
-              className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-colors cursor-pointer shadow-2xs inline-flex items-center gap-1"
+              className="w-7 h-7 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer shadow-2xs"
               title="Reset Huruf & Kertas ke Standar Resmi"
+              aria-label="Reset Standar"
             >
-              <RotateCcw size={12} />
-              <span className="hidden md:inline">Reset</span>
+              <RotateCcw size={13} />
             </button>
 
-            <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-300 shadow-2xs">
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-300 shadow-2xs gap-0.5">
               <button
                 type="button"
                 onClick={() => setLocalMode('full')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                title="Buka pengaturan lengkap Margin (Atas/Bawah/Kiri/Kanan), Ukuran Kertas & Font"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                title="Pengaturan Lengkap (Margin, Kertas & Font)"
+                aria-label="Pengaturan Lengkap"
               >
-                <Maximize2 size={12} />
-                <span>Pengaturan Lengkap</span>
+                <Maximize2 size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => setLocalMode('hidden')}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                 title="Sembunyikan panel"
+                aria-label="Hilangkan panel"
               >
-                <EyeOff size={12} />
+                <EyeOff size={13} />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Baris 2: Page Setup (Ukuran Kertas, Orientasi, Margins) persis Layout Word */}
-        <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 font-black text-slate-800 mr-1">
-              <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-2xs">
-                <LayoutTemplate size={14} />
-              </div>
-              <span>Page Setup Kertas:</span>
+        {/* Baris 2: Page Setup Ringkas */}
+        <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-2xs"
+              title="Page Setup Kertas"
+            >
+              <LayoutTemplate size={14} />
             </div>
 
             {/* Size (Ukuran Kertas) */}
-            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-slate-300 shadow-2xs">
+            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-300 shadow-2xs">
               <FileText size={13} className="text-emerald-600 shrink-0" />
-              <span className="text-[10px] font-bold text-slate-500">Size:</span>
               <select
                 value={paperSize}
                 onChange={(e) => setPaperSize(e.target.value as PaperSize)}
                 className="bg-transparent text-xs font-bold text-slate-900 focus:outline-hidden cursor-pointer"
+                title="Ukuran Kertas"
               >
-                <option value="F4">F4 / Folio (215×330mm)</option>
+                <option value="F4">F4 (215×330mm)</option>
                 <option value="A4">A4 (210×297mm)</option>
                 <option value="Legal">Legal (216×356mm)</option>
                 <option value="Letter">Letter (216×279mm)</option>
               </select>
             </div>
 
-            {/* Orientation (Vertikal / Horizontal) */}
-            <div className="inline-flex items-center rounded-xl bg-white border border-emerald-300 shadow-2xs p-0.5 gap-0.5">
-              <span className="text-[10px] font-extrabold text-emerald-800 px-1.5 hidden sm:inline">Bentuk:</span>
+            {/* Orientation (Ikon Vertikal / Horizontal Saja) */}
+            <div className="inline-flex items-center rounded-lg bg-white border border-emerald-300 shadow-2xs p-0.5 gap-0.5">
               <button
                 type="button"
                 onClick={() => handleSelectOrientation('portrait')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                className={`w-7 h-7 rounded-md transition-colors cursor-pointer inline-flex items-center justify-center ${
                   paperOrientation === 'portrait'
                     ? 'bg-emerald-600 text-white shadow-2xs'
                     : 'text-slate-700 hover:bg-slate-100'
                 }`}
-                title="Bentuk Kertas Vertikal / Tegak (Portrait)"
+                title="Bentuk Kertas Vertikal (Portrait)"
+                aria-label="Vertikal"
               >
                 <span className="inline-block w-2.5 h-3.5 border-2 border-current rounded-[2px]" />
-                <span>Vertikal</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleSelectOrientation('landscape')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                className={`w-7 h-7 rounded-md transition-colors cursor-pointer inline-flex items-center justify-center ${
                   paperOrientation === 'landscape'
                     ? 'bg-indigo-600 text-white shadow-2xs'
                     : 'text-slate-700 hover:bg-slate-100'
                 }`}
-                title="Bentuk Kertas Horizontal / Mendatar (Landscape)"
+                title="Bentuk Kertas Horizontal (Landscape)"
+                aria-label="Horizontal"
               >
                 <span className="inline-block w-3.5 h-2.5 border-2 border-current rounded-[2px]" />
-                <span>Horizontal</span>
               </button>
-              <span className="text-[10px] font-mono text-slate-500 px-1.5 hidden md:inline">
-                {displayPaperWidth}×{displayPaperHeight}mm
-              </span>
             </div>
 
-            {/* Margin Presets */}
-            <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-slate-300 shadow-2xs">
-              <span className="text-[10px] font-bold text-slate-500">Margins:</span>
+            {/* Margin Presets Ringkas */}
+            <div className="inline-flex items-center gap-0.5 bg-white p-0.5 rounded-lg border border-slate-300 shadow-2xs">
               <button
                 type="button"
                 onClick={() => setPaperMarginPreset('standar')}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                   paperMarginPreset === 'standar'
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'text-slate-700 hover:bg-slate-100'
                 }`}
+                title="Margin Normal (20/25mm)"
               >
-                Normal (20/25mm)
+                20/25
               </button>
               <button
                 type="button"
                 onClick={() => applyCustomMarginPreset(15, 15, 15, 15, 'Sedang Rapi')}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                   paperMargins.top === 15 && paperMargins.left === 15
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'text-slate-700 hover:bg-slate-100'
                 }`}
+                title="Margin Sedang (15mm)"
               >
-                Sedang (15mm)
+                15mm
               </button>
               <button
                 type="button"
                 onClick={() => setPaperMarginPreset('sempit')}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                   paperMarginPreset === 'sempit'
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'text-slate-700 hover:bg-slate-100'
                 }`}
+                title="Margin Sempit (10mm)"
               >
-                Sempit (10mm)
+                10mm
               </button>
             </div>
 
-            {/* Inline Quick Margin mm readouts */}
-            <div className="inline-flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-300 shadow-2xs text-[11px]">
-              <span className="font-bold text-slate-500">T:</span>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={paperMargins.top}
-                onChange={(e) => handleMarginInput('top', e.target.value)}
-                className="w-10 text-center font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5"
-                title="Margin Atas (mm)"
-              />
-              <span className="font-bold text-slate-500">B:</span>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={paperMargins.bottom}
-                onChange={(e) => handleMarginInput('bottom', e.target.value)}
-                className="w-10 text-center font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5"
-                title="Margin Bawah (mm)"
-              />
-              <span className="font-bold text-slate-500">L:</span>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={paperMargins.left}
-                onChange={(e) => handleMarginInput('left', e.target.value)}
-                className="w-10 text-center font-bold text-indigo-700 bg-slate-50 border border-slate-200 rounded px-1 py-0.5"
-                title="Margin Kiri (mm)"
-              />
-              <span className="font-bold text-slate-500">R:</span>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={paperMargins.right}
-                onChange={(e) => handleMarginInput('right', e.target.value)}
-                className="w-10 text-center font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5"
-                title="Margin Kanan (mm)"
-              />
-              <span className="text-[10px] text-slate-400 font-mono">mm</span>
+            {/* Inline Quick Margin mm readouts + tombol - / + */}
+            <div className="inline-flex flex-wrap items-center gap-1.5 bg-white px-2 py-0.5 rounded-lg border border-slate-300 shadow-2xs text-[11px]">
+              {(
+                [
+                  { side: 'left', label: 'Kiri' },
+                  { side: 'right', label: 'Kanan' },
+                  { side: 'top', label: 'Atas' },
+                  { side: 'bottom', label: 'Bawah' }
+                ] as const
+              ).map(({ side, label }) => (
+                <div key={side} className="inline-flex items-center gap-0.5 bg-slate-50 border border-slate-200 rounded px-1 py-0.5">
+                  <span className="font-bold text-slate-600 text-[10px] mr-0.5">{label}:</span>
+                  <button
+                    type="button"
+                    onClick={() => stepMargin(side, -2)}
+                    className="w-4 h-4 inline-flex items-center justify-center rounded bg-white hover:bg-slate-200 border border-slate-300 text-[10px] font-black text-slate-700 cursor-pointer"
+                    title={`Perkecil margin ${label} (-2mm)`}
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={paperMargins[side]}
+                    onChange={(e) => handleMarginInput(side, e.target.value)}
+                    className="w-8 text-center font-bold text-indigo-800 bg-transparent text-[10px] focus:outline-hidden"
+                    title={`Margin ${label} (mm)`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => stepMargin(side, 2)}
+                    className="w-4 h-4 inline-flex items-center justify-center rounded bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-[10px] font-black text-indigo-800 cursor-pointer"
+                    title={`Perbesar margin ${label} (+2mm)`}
+                  >
+                    +
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Lebar Kertas (- / +) */}
+            <div className="inline-flex items-center gap-0.5 bg-white px-1.5 py-0.5 rounded-lg border border-cyan-300 shadow-2xs">
+              <span className="text-[10px] font-bold text-cyan-800 mr-0.5">Lebar:</span>
+              <button
+                type="button"
+                onClick={() => setPaperWidthPercent(Math.max(70, paperWidthPercent - 5))}
+                className="w-6 h-6 inline-flex items-center justify-center rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs cursor-pointer"
+                title="Perkecil lebar kertas (-5%)"
+              >
+                -
+              </button>
+              <span className="px-1 text-[11px] font-black text-cyan-900">{paperWidthPercent}%</span>
+              <button
+                type="button"
+                onClick={() => setPaperWidthPercent(Math.min(160, paperWidthPercent + 5))}
+                className="w-6 h-6 inline-flex items-center justify-center rounded bg-cyan-50 hover:bg-cyan-100 text-cyan-900 font-black text-xs border border-cyan-200 cursor-pointer"
+                title="Perbesar lebar kertas (+5%)"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Skala Besar/Kecil Kertas (- / +) */}
+            <div className="inline-flex items-center gap-0.5 bg-white px-1.5 py-0.5 rounded-lg border border-slate-300 shadow-2xs">
+              <span className="text-[10px] font-bold text-slate-500 mr-0.5">Skala:</span>
+              <button
+                type="button"
+                onClick={() => setPrintScale(Math.max(60, printScale - 5))}
+                className="w-6 h-6 inline-flex items-center justify-center rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs cursor-pointer"
+                title="Perkecil skala kertas (-5%)"
+              >
+                -
+              </button>
+              <span className="px-1 text-[11px] font-black text-emerald-800">{printScale}%</span>
+              <button
+                type="button"
+                onClick={() => setPrintScale(Math.min(160, printScale + 5))}
+                className="w-6 h-6 inline-flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black text-xs border border-emerald-200 cursor-pointer"
+                title="Perbesar skala kertas (+5%)"
+              >
+                +
+              </button>
             </div>
           </div>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-2xs cursor-pointer"
+            className="ml-auto inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white shadow-2xs cursor-pointer"
+            title="Print Sekarang"
+            aria-label="Print Sekarang"
           >
-            <Printer size={13} />
-            <span>Print Sekarang</span>
+            <Printer size={15} />
           </button>
         </div>
       </div>
@@ -685,31 +760,34 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
           </span>
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
             onClick={handleResetAll}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-colors cursor-pointer"
+            className="w-7 h-7 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+            title="Reset Standar"
+            aria-label="Reset Standar"
           >
-            <RotateCcw size={12} />
-            <span>Reset Standar</span>
+            <RotateCcw size={13} />
           </button>
-          <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-300">
+          <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-300 gap-0.5">
             <button
               type="button"
               onClick={() => setLocalMode('compact')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-700 hover:bg-slate-200 cursor-pointer"
+              title="Rampingkan"
+              aria-label="Rampingkan"
             >
-              <Minimize2 size={12} />
-              <span>Rampingkan</span>
+              <Minimize2 size={13} />
             </button>
             <button
               type="button"
               onClick={() => setLocalMode('hidden')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-rose-700 hover:bg-rose-50 cursor-pointer"
+              title="Hilangkan"
+              aria-label="Hilangkan"
             >
-              <EyeOff size={12} />
-              <span>Hilangkan</span>
+              <EyeOff size={13} />
             </button>
           </div>
         </div>
@@ -1082,61 +1160,86 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">Atas (Top)</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={paperMargins.top}
-                    onChange={(e) => handleMarginInput('top', e.target.value)}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded-lg font-bold text-slate-900 bg-slate-50"
-                  />
-                  <span className="text-[10px] text-slate-400">mm</span>
+              {(
+                [
+                  { side: 'left', label: 'Kiri (Left)' },
+                  { side: 'right', label: 'Kanan (Right)' },
+                  { side: 'top', label: 'Atas (Top)' },
+                  { side: 'bottom', label: 'Bawah (Bottom)' }
+                ] as const
+              ).map(({ side, label }) => (
+                <div key={side}>
+                  <label className="block text-[10px] font-bold text-indigo-700 mb-1">{label}</label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => stepMargin(side, -2)}
+                      className="w-6 h-7 inline-flex items-center justify-center rounded border border-slate-300 bg-slate-100 hover:bg-slate-200 font-black text-slate-800 cursor-pointer"
+                      title={`Perkecil ${label}`}
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={paperMargins[side]}
+                      onChange={(e) => handleMarginInput(side, e.target.value)}
+                      className="w-full px-1 py-1 border border-indigo-300 rounded-lg font-bold text-center text-indigo-900 bg-indigo-50/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => stepMargin(side, 2)}
+                      className="w-6 h-7 inline-flex items-center justify-center rounded border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 font-black text-indigo-800 cursor-pointer"
+                      title={`Perbesar ${label}`}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
+              ))}
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold text-cyan-800">Lebar Kertas:</span>
+                <button
+                  type="button"
+                  onClick={() => setPaperWidthPercent(Math.max(70, paperWidthPercent - 5))}
+                  className="px-2 py-0.5 rounded text-xs font-black border border-slate-300 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Lebar -
+                </button>
+                <span className="px-2 py-0.5 rounded text-[11px] font-black bg-cyan-600 text-white">
+                  {paperWidthPercent}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPaperWidthPercent(Math.min(160, paperWidthPercent + 5))}
+                  className="px-2 py-0.5 rounded text-xs font-black border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 cursor-pointer"
+                >
+                  Lebar +
+                </button>
               </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">Bawah (Bottom)</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={paperMargins.bottom}
-                    onChange={(e) => handleMarginInput('bottom', e.target.value)}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded-lg font-bold text-slate-900 bg-slate-50"
-                  />
-                  <span className="text-[10px] text-slate-400">mm</span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-indigo-700 mb-1">Kiri (Left)</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={paperMargins.left}
-                    onChange={(e) => handleMarginInput('left', e.target.value)}
-                    className="w-full px-2 py-1.5 border border-indigo-300 rounded-lg font-bold text-indigo-900 bg-indigo-50/40"
-                  />
-                  <span className="text-[10px] text-slate-400">mm</span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">Kanan (Right)</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={paperMargins.right}
-                    onChange={(e) => handleMarginInput('right', e.target.value)}
-                    className="w-full px-2 py-1.5 border border-slate-300 rounded-lg font-bold text-slate-900 bg-slate-50"
-                  />
-                  <span className="text-[10px] text-slate-400">mm</span>
-                </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-bold text-slate-700">Skala Kertas:</span>
+                <button
+                  type="button"
+                  onClick={() => setPrintScale(Math.max(60, printScale - 5))}
+                  className="px-2 py-0.5 rounded text-xs font-black border border-slate-300 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Kertas -
+                </button>
+                <span className="px-2 py-0.5 rounded text-[11px] font-black bg-emerald-600 text-white">
+                  {printScale}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPrintScale(Math.min(160, printScale + 5))}
+                  className="px-2 py-0.5 rounded text-xs font-black border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                >
+                  Kertas +
+                </button>
               </div>
             </div>
           </div>

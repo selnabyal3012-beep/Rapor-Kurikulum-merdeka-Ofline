@@ -5,9 +5,7 @@ import {
   Copy,
   CheckCircle2,
   FileSpreadsheet,
-  Users,
   GraduationCap,
-  DoorOpen,
   BookMarked,
   Target,
   Award,
@@ -35,12 +33,18 @@ import {
   AlertCircle,
   ArrowRight
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { ClassLevel } from '../../types';
 import { useApp, MenuKey } from '../../context/AppContext';
 import { generateReportDescriptionFromTP } from '../../utils/tpDescriptionHelper';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { parseAndImportTemplate, ImportResult } from '../../utils/templateImporter';
+import { matchesStudentRecord, matchesStudentScore } from '../../utils/studentSyncHelper';
 
 interface TemplateItem {
   id: string;
@@ -69,22 +73,16 @@ export const TemplateDataSection: React.FC = () => {
       case 'template_identitas_siswa':
       case 'template_rapor_peserta_didik':
         return 'data_siswa';
-      case 'template_guru':
-        return 'data_guru';
       case 'template_mapel':
-        return 'mata_pelajaran';
       case 'template_kkm':
         return 'kkm_pelajaran';
-      case 'template_kelas':
-        return 'data_kelas';
       case 'template_tp':
         return 'tujuan_pembelajaran';
       case 'template_nilai':
       case 'template_nilai_akademik':
       case 'template_nilai_pts':
-        return 'input_nilai';
       case 'template_deskripsi_rapor':
-        return 'deskripsi_rapor';
+        return 'input_nilai';
       case 'template_rekap_nilai':
         return 'rekap_nilai';
       case 'template_kehadiran':
@@ -202,33 +200,8 @@ export const TemplateDataSection: React.FC = () => {
       ]
     },
     {
-      id: 'template_guru',
-      menuName: 'Data Guru & Tenaga Pendidik',
-      category: 'Pokok',
-      icon: <Users size={20} className="text-purple-600" />,
-      fileNameExcel: 'template-data-guru-sdn-balil.xlsx',
-      fileNameCsv: 'template-data-guru-sdn-balil.csv',
-      description: 'Format data pendidik & wali kelas. Menggunakan NIP saja (tanpa NUPTK, opsional bagi guru honorer di pedalaman Papua).',
-      columns: [
-        'Nama Guru (Lengkap & Gelar)',
-        'NIP',
-        'Jenis Kelamin (L/P)',
-        'Pendidikan',
-        'Jabatan',
-        'Mata Pelajaran',
-        'Kelas',
-        'Status (PNS/PPPK/Honorer)',
-        'No HP'
-      ],
-      sampleRows: [
-        ['Petrus Kasipmabin, S.Pd.', '198504122010011015', 'L', 'S1 Pendidikan Guru SD', 'Wali Kelas IV', 'Guru Kelas', 'IV', 'PNS', '081248001122'],
-        ['Maria Magdalena Uropmabin, S.Pd.', '198906152015022004', 'P', 'S1 PGSD', 'Wali Kelas III', 'Guru Kelas', 'III', 'PPPK', '081248003344'],
-        ['Yohanes Nabyal, S.Pd.K.', '-', 'L', 'S1 Pendidikan Agama Kristen', 'Guru Mata Pelajaran', 'Pendidikan Agama Kristen', 'IV', 'Honorer', '081354005566']
-      ]
-    },
-    {
       id: 'template_mapel',
-      menuName: 'Data Mata Pelajaran',
+      menuName: 'Struktur Mapel & KKM',
       category: 'Pokok',
       icon: <BookMarked size={20} className="text-teal-600" />,
       fileNameExcel: 'template-mata-pelajaran-kurikulum-merdeka.xlsx',
@@ -246,10 +219,13 @@ export const TemplateDataSection: React.FC = () => {
         ['3', 'Bahasa Indonesia', 'Wajib', '75'],
         ['4', 'Matematika', 'Wajib', '75'],
         ['5', 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', 'Wajib', '75'],
-        ['6', 'Pendidikan Jasmani, Olahraga, dan Kesehatan', 'Wajib', '75'],
-        ['7', 'Seni dan Budaya (Seni Rupa & Musik)', 'Wajib', '75'],
-        ['8', 'Bahasa Inggris', 'Pilihan', '75'],
-        ['9', 'Muatan Lokal (Bahasa Daerah & Noken Papua)', 'Muatan Lokal', '75']
+        ['6', 'Seni Musik', 'Pilihan', '75'],
+        ['7', 'Seni Rupa', 'Pilihan', '75'],
+        ['8', 'Seni Teater', 'Pilihan', '75'],
+        ['9', 'Seni Tari', 'Pilihan', '75'],
+        ['10', 'Pendidikan Jasmani, Olahraga, dan Kesehatan', 'Wajib', '75'],
+        ['11', 'Bahasa Inggris', 'Pilihan', '75'],
+        ['12', 'Muatan Lokal (Bahasa Daerah & Noken Papua)', 'Muatan Lokal', '75']
       ]
     },
     {
@@ -276,34 +252,13 @@ export const TemplateDataSection: React.FC = () => {
         ['3', 'BI', 'Bahasa Indonesia', 'Wajib', '75', '75', '75', '75'],
         ['4', 'MTK', 'Matematika', 'Wajib', '70', '75', '70', '72'],
         ['5', 'IPAS', 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', 'Wajib', '75', '75', '75', '75'],
-        ['6', 'PJOK', 'Pendidikan Jasmani, Olahraga, dan Kesehatan', 'Wajib', '78', '78', '78', '78'],
-        ['7', 'SENI', 'Seni dan Budaya (Seni Rupa & Musik)', 'Wajib', '75', '75', '75', '75'],
-        ['8', 'B.ING', 'Bahasa Inggris', 'Pilihan', '75', '75', '75', '75'],
-        ['9', 'MULOK', 'Muatan Lokal (Bahasa Daerah & Noken Papua)', 'Muatan Lokal', '75', '75', '75', '75']
-      ]
-    },
-    {
-      id: 'template_kelas',
-      menuName: 'Data Kelas',
-      category: 'Pokok',
-      icon: <DoorOpen size={20} className="text-cyan-600" />,
-      fileNameExcel: 'template-data-kelas-sd.xlsx',
-      fileNameCsv: 'template-data-kelas-sd.csv',
-      description: 'Format rombongan belajar, fase kurikulum merdeka (A/B/C), nama wali kelas, dan semester berjalan.',
-      columns: [
-        'Nama Kelas (I - VI)',
-        'Fase (A / B / C)',
-        'Wali Kelas',
-        'Tahun Pelajaran',
-        'Semester (Ganjil / Genap)'
-      ],
-      sampleRows: [
-        ['I', 'A', 'Yuliana Kalakmabin, S.Pd.', '2026/2027', 'Ganjil'],
-        ['II', 'A', 'Ester Balyo, S.Pd.', '2026/2027', 'Ganjil'],
-        ['III', 'B', 'Maria Magdalena Uropmabin, S.Pd.', '2026/2027', 'Ganjil'],
-        ['IV', 'B', 'Petrus Kasipmabin, S.Pd.', '2026/2027', 'Ganjil'],
-        ['V', 'C', 'Lukas Degei, S.Pd.', '2026/2027', 'Ganjil'],
-        ['VI', 'C', 'Dominggus Pigai, S.Pd.', '2026/2027', 'Ganjil']
+        ['6', 'SENI-MUSIK', 'Seni Musik', 'Pilihan', '75', '75', '75', '75'],
+        ['7', 'SENI-RUPA', 'Seni Rupa', 'Pilihan', '75', '75', '75', '75'],
+        ['8', 'SENI-TEATER', 'Seni Teater', 'Pilihan', '75', '75', '75', '75'],
+        ['9', 'SENI-TARI', 'Seni Tari', 'Pilihan', '75', '75', '75', '75'],
+        ['10', 'PJOK', 'Pendidikan Jasmani, Olahraga, dan Kesehatan', 'Wajib', '78', '78', '78', '78'],
+        ['11', 'B.ING', 'Bahasa Inggris', 'Pilihan', '75', '75', '75', '75'],
+        ['12', 'MULOK', 'Muatan Lokal (Bahasa Daerah & Noken Papua)', 'Muatan Lokal', '75', '75', '75', '75']
       ]
     },
     {
@@ -329,7 +284,10 @@ export const TemplateDataSection: React.FC = () => {
         ['TP004', 'Matematika', 'B', 'IV', 'Menyelesaikan masalah operasi perkalian dan pembagian bilangan cacah sampai 1.000 dengan benar.', 'Operasi hitung bilangan cacah'],
         ['TP005', 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', 'B', 'IV', 'Mengidentifikasi wujud zat, perubahan wujud benda, dan manfaatnya dalam kehidupan sehari-hari.', 'Materi zat dan perubahannya'],
         ['TP006', 'Pendidikan Jasmani, Olahraga, dan Kesehatan', 'B', 'IV', 'Mempraktikkan variasi pola gerak dasar lokomotor, non-lokomotor, dan manipulatif dengan benar.', 'Kebugaran & pola gerak dasar'],
-        ['TP007', 'Seni dan Budaya (Seni Rupa & Musik)', 'B', 'IV', 'Mengeksplorasi garis, bentuk, tekstur, dan motif ragam hias seni rupa khas kearifan lokal.', 'Seni rupa daerah & musik tradisional'],
+        ['TP007A', 'Seni Musik', 'B', 'IV', 'Mengenal dan memainkan pola irama sederhana serta menyanyikan lagu daerah dengan tempo yang tepat.', 'Irama lagu & musik daerah'],
+        ['TP007B', 'Seni Rupa', 'B', 'IV', 'Mengeksplorasi garis, bentuk, tekstur, dan motif ragam hias seni rupa khas kearifan lokal.', 'Seni rupa daerah & motif lokal'],
+        ['TP007C', 'Seni Teater', 'B', 'IV', 'Menirukan ekspresi mimik, gerak tubuh, dan vokal karakter dalam permainan peran sederhana.', 'Ekspresi & permainan peran'],
+        ['TP007D', 'Seni Tari', 'B', 'IV', 'Memeragakan gerak tari daerah secara berirama dengan memperhatikan pola lantai dan kekompakan.', 'Gerak tari & pola lantai'],
         ['TP008', 'Bahasa Inggris', 'B', 'IV', 'Merespons instruksi lisan sederhana dan menggunakan kosakata dasar tentang aktivitas sekolah dan rumah.', 'Kosakata dasar & perkenalan diri'],
         ['TP009', 'Muatan Lokal (Bahasa Daerah & Noken Papua)', 'B', 'IV', 'Mengenal kearifan budaya pembuatan noken, cerita rakyat, dan bahasa suku setempat.', 'Filosofi noken & kearifan lokal']
       ]
@@ -738,8 +696,11 @@ export const TemplateDataSection: React.FC = () => {
         'B. Indo',
         'MTK',
         'IPAS',
+        'Seni Musik',
+        'Seni Rupa',
+        'Seni Teater',
+        'Seni Tari',
         'PJOK',
-        'Seni Budaya',
         'B. Inggris',
         'Muatan Lokal',
         'Total Nilai',
@@ -748,9 +709,9 @@ export const TemplateDataSection: React.FC = () => {
         'Peringkat Kelas'
       ],
       sampleRows: [
-        ['0098765432', 'Markus Nabyal', 'IV', 'Ganjil', '88', '86', '85', '84', '85', '88', '85', '82', '90', '773', '85.9', 'Sangat Baik', 'Juara 1'],
-        ['0098765433', 'Yohana Kasipmabin', 'IV', 'Ganjil', '86', '88', '88', '88', '84', '85', '86', '84', '88', '777', '86.3', 'Sangat Baik', 'Juara 2'],
-        ['0098765434', 'Kornelis Uropmabin', 'IV', 'Ganjil', '82', '80', '79', '78', '80', '85', '82', '76', '84', '726', '80.7', 'Baik', 'Juara 3']
+        ['0098765432', 'Markus Nabyal', 'IV', 'Ganjil', '88', '86', '85', '84', '85', '84', '85', '84', '85', '88', '82', '90', '1026', '85.5', 'Sangat Baik', 'Juara 1'],
+        ['0098765433', 'Yohana Kasipmabin', 'IV', 'Ganjil', '86', '88', '88', '88', '84', '86', '86', '85', '86', '85', '84', '88', '1032', '86.0', 'Sangat Baik', 'Juara 2'],
+        ['0098765434', 'Kornelis Uropmabin', 'IV', 'Ganjil', '82', '80', '79', '78', '80', '80', '82', '80', '81', '85', '76', '84', '967', '80.6', 'Baik', 'Juara 3']
       ]
     },
     {
@@ -865,20 +826,6 @@ export const TemplateDataSection: React.FC = () => {
             s.statusSiswa
           ]);
         }
-      } else if (item.id === 'template_guru') {
-        if (db.guru && db.guru.length > 0) {
-          return db.guru.map((g) => [
-            g.namaGuru,
-            g.nip,
-            g.jenisKelamin,
-            g.pendidikan,
-            g.jabatan,
-            g.mataPelajaran,
-            g.kelas,
-            g.status,
-            g.noHp
-          ]);
-        }
       } else if (item.id === 'template_mapel') {
         if (db.mataPelajaran && db.mataPelajaran.length > 0) {
           return db.mataPelajaran.map((m, idx) => [
@@ -947,16 +894,6 @@ export const TemplateDataSection: React.FC = () => {
             db.sekolah.nipKepalaSekolah || '19012311991081001'
           ]);
         }
-      } else if (item.id === 'template_kelas') {
-        if (db.kelas && db.kelas.length > 0) {
-          return db.kelas.map((k) => [
-            k.namaKelas,
-            k.fase,
-            k.waliKelas,
-            k.tahunPelajaran,
-            k.semester
-          ]);
-        }
       } else if (item.id === 'template_tp') {
         if (db.tujuanPembelajaran && db.tujuanPembelajaran.length > 0) {
           return db.tujuanPembelajaran.map((t) => [
@@ -990,11 +927,18 @@ export const TemplateDataSection: React.FC = () => {
       } else if (item.id === 'template_rapor_akhir') {
         if (db.nilaiAkademik && db.nilaiAkademik.length > 0) {
           return db.nilaiAkademik.map((n, idx) => {
-            const att = db.kehadiran.find((h) => h.nisn === n.nisn && h.semester === n.semester);
+            const matchedStudent = db.siswa.find((s) => matchesStudentScore(n, s));
+            const targetRef = {
+              idSiswa: matchedStudent?.idSiswa || n.idSiswa || '',
+              nisn: matchedStudent?.nisn || n.nisn,
+              namaSiswa: matchedStudent?.namaSiswa || n.namaSiswa,
+              kelas: matchedStudent?.kelas || n.kelas
+            };
+            const att = db.kehadiran.find((h) => matchesStudentRecord(h, targetRef) && h.semester === n.semester);
             const attStr = att ? `${att.sakit}S / ${att.izin}I / ${att.alpa}A` : '0S / 0I / 1A';
-            const note = db.catatanWali.find((c) => c.nisn === n.nisn && c.semester === n.semester);
+            const note = db.catatanWali.find((c) => matchesStudentRecord(c, targetRef) && c.semester === n.semester);
             const noteStr = note ? note.catatanWaliKelas : 'Puji Tuhan, tingkatkan prestasi belajar lebih rajin lagi!';
-            const dec = db.keputusanSiswa?.find((d) => d.nisn === n.nisn);
+            const dec = db.keputusanSiswa?.find((d) => matchesStudentRecord(d, targetRef));
             const decStr = dec ? dec.naikKelas : 'Naik ke Kelas V (Lima)';
             const mapelObj = db.mataPelajaran.find((m) => m.mataPelajaran === n.mataPelajaran);
             const kkmVal = n.kkm || mapelObj?.kkm || 75;
@@ -1158,7 +1102,7 @@ export const TemplateDataSection: React.FC = () => {
       } else if (item.id === 'template_rekap_nilai') {
         if (db.siswa && db.siswa.length > 0) {
           return db.siswa.map((s, idx) => {
-            const scores = db.nilaiAkademik.filter((n) => n.nisn === s.nisn);
+            const scores = db.nilaiAkademik.filter((n) => matchesStudentScore(n, s));
             const total = scores.reduce((acc, curr) => acc + curr.nilaiAkhir, 0);
             const avg = scores.length > 0 ? (total / scores.length).toFixed(1) : '85.0';
             return [
@@ -1232,75 +1176,25 @@ export const TemplateDataSection: React.FC = () => {
 
     const schoolName = db.sekolah.namaSekolah || 'SD NEGERI BALIL';
     const schoolYear = db.sekolah.tahunPelajaran || '2026/2027';
-    const pemda = db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG';
-    const instansi = db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN';
 
-    const wb = XLSX.utils.book_new();
+    const wb = createStyledWorkbook();
+    const headers = ['NO', ...item.columns];
+    const dataRows = effectiveRows.map((row, idx) => [idx + 1, ...row]);
 
-    // Data array
-    const aoaData: (string | number)[][] = [
-      [pemda],
-      [instansi],
-      [schoolName],
-      [`FORMAT RESMI TABEL ADMINISTRASI: ${item.menuName.toUpperCase()}`],
-      [`Tahun Pelajaran: ${schoolYear} • Kurikulum Merdeka • Kelas: ${db.sekolah.kelas || 'Semua'} • Status: ${isReal ? 'Data Riil Terkoneksi Database' : 'Format Blangko Standar'}`],
-      [], // baris kosong pemisah
-      ['NO', ...item.columns],
-      ['(1)', ...item.columns.map((_, i) => `(${i + 2})`)],
-    ];
-
-    // Masukkan baris data (riil / sampel)
-    effectiveRows.forEach((row, idx) => {
-      aoaData.push([idx + 1, ...row]);
+    const ws = buildStyledExcelSheet({
+      title: `FORMAT ${item.menuName.toUpperCase()}`,
+      subtitle: `${schoolName} • Tahun Pelajaran: ${schoolYear} • Kelas: ${db.sekolah.kelas || 'Semua'} • Status: ${isReal ? 'Data Riil Sekolah' : 'Format Blangko'}`,
+      headers,
+      rows: dataRows,
+      minTotalRows: 19,
+      extraBlankRows: isReal ? 5 : 0
     });
 
-    // Tambahkan baris kosong template berpenomoran siap pakai
-    const nextStart = effectiveRows.length + 1;
-    const emptyRowsToAdd = isReal ? 5 : 15;
-    for (let i = 0; i < emptyRowsToAdd; i++) {
-      aoaData.push([nextStart + i, ...item.columns.map(() => '')]);
-    }
-
-    const ws = XLSX.utils.aoa_to_sheet(aoaData);
-
-    // Hitung lebar kolom otomatis (Auto-fit width)
-    const colWidths = ['NO', ...item.columns].map((colName) => {
-      const lower = colName.toLowerCase();
-      if (lower === 'no') return { wch: 6 };
-      if (lower.includes('nisn')) return { wch: 18 };
-      if (lower.includes('nis')) return { wch: 14 };
-      if (lower.includes('nip')) return { wch: 24 };
-      if (lower.includes('nama')) return { wch: 32 };
-      if (lower.includes('lahir') || lower.includes('tanggal')) return { wch: 18 };
-      if (lower.includes('alamat')) return { wch: 36 };
-      if (lower.includes('deskripsi') || lower.includes('catatan') || lower.includes('keterangan') || lower.includes('capaian')) return { wch: 48 };
-      if (lower.includes('mapel') || lower.includes('pelajaran')) return { wch: 30 };
-      if (lower.includes('projek') || lower.includes('dimensi') || lower.includes('elemen')) return { wch: 36 };
-      if (lower.includes('tujuan') || lower.includes('lingkup')) return { wch: 36 };
-      return { wch: Math.max(colName.length + 4, 14) };
-    });
-    ws['!cols'] = colWidths;
-
-    // Pastikan seluruh sel data diperlakukan sebagai teks murni (tipe 's')
-    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
-    for (let R = range.s.r; R <= range.e.r; ++R) {
-      for (let C = range.s.c; C <= range.e.c; ++C) {
-        const cellAddress = XLSX.utils.encode_cell({ r: R, c: C });
-        const cell = ws[cellAddress];
-        if (cell && cell.v !== undefined && cell.v !== null) {
-          if (R >= 6 && typeof cell.v === 'string') {
-            cell.t = 's';
-          }
-        }
-      }
-    }
-
-    const cleanSheetName = item.menuName.replace(/[:\\/?*\[\]]/g, '').slice(0, 30);
-    XLSX.utils.book_append_sheet(wb, ws, cleanSheetName);
+    appendStyledSheet(wb, ws, item.menuName);
 
     const suffix = isReal ? '-data-aktif' : '';
     const fileNameXlsx = item.fileNameExcel.replace(/\.xlsx?$/, `${suffix}.xlsx`);
-    XLSX.writeFile(wb, fileNameXlsx);
+    saveStyledWorkbook(wb, fileNameXlsx);
 
     showSaveNotification(
       `Tabel Resmi Excel (.xlsx) ${item.menuName} berhasil diunduh (${isReal ? 'Data Riil Sekolah Terhubung' : 'Blangko Kosong'})!`
@@ -1315,43 +1209,28 @@ export const TemplateDataSection: React.FC = () => {
     const isReal = forceActiveData !== undefined ? forceActiveData : useActiveData;
     const schoolName = db.sekolah.namaSekolah || 'SD NEGERI BALIL';
     const schoolYear = db.sekolah.tahunPelajaran || '2026/2027';
-    const pemda = db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG';
-    const instansi = db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN';
 
-    const wb = XLSX.utils.book_new();
+    const wb = createStyledWorkbook();
 
     TEMPLATES.forEach((item) => {
       const effectiveRows = isReal ? getActiveDataRows(item) : item.sampleRows;
+      const headers = ['NO', ...item.columns];
+      const dataRows = effectiveRows.map((row, idx) => [idx + 1, ...row]);
 
-      const aoaData: (string | number)[][] = [
-        [pemda],
-        [instansi],
-        [schoolName],
-        [`FORMAT RESMI TABEL ADMINISTRASI: ${item.menuName.toUpperCase()}`],
-        [`Tahun Pelajaran: ${schoolYear} • Kurikulum Merdeka • Kelas: ${db.sekolah.kelas || 'Semua'} • Mode: ${isReal ? 'Sinkronisasi Data Riil Database' : 'Blangko Kosong Standar'}`],
-        [],
-        ['NO', ...item.columns],
-        ['(1)', ...item.columns.map((_, i) => `(${i + 2})`)],
-      ];
-
-      effectiveRows.forEach((row, idx) => {
-        aoaData.push([idx + 1, ...row]);
+      const ws = buildStyledExcelSheet({
+        title: `FORMAT ${item.menuName.toUpperCase()}`,
+        subtitle: `${schoolName} • Tahun Pelajaran: ${schoolYear} • Kelas: ${db.sekolah.kelas || 'Semua'}`,
+        headers,
+        rows: dataRows,
+        minTotalRows: 19,
+        extraBlankRows: isReal ? 5 : 0
       });
 
-      const nextStart = effectiveRows.length + 1;
-      const emptyRowsToAdd = isReal ? 5 : 10;
-      for (let i = 0; i < emptyRowsToAdd; i++) {
-        aoaData.push([nextStart + i, ...item.columns.map(() => '')]);
-      }
-
-      const ws = XLSX.utils.aoa_to_sheet(aoaData);
-      ws['!cols'] = ['NO', ...item.columns].map((c) => ({ wch: Math.max(c.length + 4, 15) }));
-      const cleanSheetName = item.menuName.replace(/[:\\/?*\[\]]/g, '').slice(0, 30);
-      XLSX.utils.book_append_sheet(wb, ws, cleanSheetName);
+      appendStyledSheet(wb, ws, item.menuName);
     });
 
     const filePrefix = isReal ? 'semua-template-dan-data-aktif-sd-balil.xlsx' : 'semua-template-blangko-sd-balil.xlsx';
-    XLSX.writeFile(wb, filePrefix);
+    saveStyledWorkbook(wb, filePrefix);
     showSaveNotification(
       `Seluruh ${TEMPLATES.length} template tabel resmi berhasil diunduh dalam file Excel (.xlsx) (${isReal ? 'Data Riil Sekolah Terhubung' : 'Blangko Kosong'})!`
     );
@@ -1441,12 +1320,9 @@ export const TemplateDataSection: React.FC = () => {
    * Generator Khusus: Unduh Template Excel (.xlsx) Resmi untuk Mata Pelajaran Terpilih
    */
   const downloadCustomSubjectExcel = () => {
-    const schoolName = db.sekolah.namaSekolah || 'SD NEGERI BALIL';
     const schoolYear = db.sekolah.tahunPelajaran || '2026/2027';
-    const pemda = db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG';
-    const instansi = db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN';
 
-    const wb = XLSX.utils.book_new();
+    const wb = createStyledWorkbook();
     let title = '';
     let columns: string[] = [];
     let rows: (string | number)[][] = [];
@@ -1535,27 +1411,16 @@ export const TemplateDataSection: React.FC = () => {
       });
     }
 
-    const aoaData: (string | number)[][] = [
-      [pemda],
-      [instansi],
-      [schoolName],
-      [title],
-      [`Mata Pelajaran: ${generatorMapel} • Kelas: ${generatorKelas} • Tahun Pelajaran: ${schoolYear}`],
-      [],
-      ['NO', ...columns],
-      ['(1)', ...columns.map((_, i) => `(${i + 2})`)],
-      ...rows.map((r, idx) => [idx + 1, ...r])
-    ];
+    const ws = buildStyledExcelSheet({
+      title,
+      subtitle: `Mata Pelajaran: ${generatorMapel} • Kelas: ${generatorKelas} • Tahun Pelajaran: ${schoolYear}`,
+      headers: ['NO', ...columns],
+      rows: rows.map((r, idx) => [idx + 1, ...r]),
+      minTotalRows: 19
+    });
 
-    const startIdx = rows.length + 1;
-    for (let i = 0; i < 15; i++) {
-      aoaData.push([startIdx + i, ...columns.map(() => '')]);
-    }
-
-    const ws = XLSX.utils.aoa_to_sheet(aoaData);
-    ws['!cols'] = ['NO', ...columns].map((c) => ({ wch: c.length > 25 ? 45 : Math.max(c.length + 4, 15) }));
-    XLSX.utils.book_append_sheet(wb, ws, generatorMapel.replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 30));
-    XLSX.writeFile(wb, fileName);
+    appendStyledSheet(wb, ws, generatorMapel);
+    saveStyledWorkbook(wb, fileName);
     showSaveNotification(`Template Excel (.xlsx) untuk ${generatorMapel} berhasil diunduh!`);
   };
 
@@ -1660,80 +1525,78 @@ export const TemplateDataSection: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden border border-blue-800">
-        <div className="relative z-10 max-w-4xl space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 border border-emerald-400/40 rounded-full text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-              <Sparkles size={14} /> Format Standar Tabel Resmi & Rapi (Siap Cetak & Isi)
+      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-lg relative overflow-hidden border border-blue-800">
+        <div className="relative z-10 max-w-4xl space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-emerald-500/20 border border-emerald-400/40 rounded-full text-[10.5px] font-bold uppercase tracking-wider text-emerald-200">
+              <Sparkles size={12} /> Format Standar Tabel Resmi
             </div>
-            <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold border ${
+            <div className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold border ${
               useActiveData 
                 ? 'bg-blue-500/20 text-blue-200 border-blue-400/40' 
                 : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
             }`}>
-              <RefreshCw size={12} className={useActiveData ? 'animate-spin' : ''} />
-              {useActiveData ? 'Sinkronisasi Data Riil Database Aktif' : 'Format Blangko Kosong Standar'}
+              <RefreshCw size={11} className={useActiveData ? 'animate-spin' : ''} />
+              {useActiveData ? 'Sinkron Data Riil Database Aktif' : 'Format Blangko Kosong Standar'}
             </div>
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-            Pusat Template Tabel Resmi SD Negeri Balil
+          <h2 className="text-lg sm:text-xl font-black tracking-tight">
+            Pusat Template Tabel Resmi {db.sekolah.namaSekolah || 'SD Negeri Balil'}
           </h2>
-          <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed max-w-3xl">
-            Tersedia dalam format <strong>Tabel Excel Standar (.xlsx) Bergaris Rapi</strong> yang langsung terbuka teratur di Microsoft Excel & WPS Office di laptop Anda tanpa koneksi internet. Setiap ada penambahan / pembaruan data atau fitur di aplikasi, template otomatis mengikutsertakan data riil yang relevan.
+          <p className="text-xs text-blue-100/90 leading-relaxed max-w-3xl">
+            Format <strong>Tabel Excel (.xlsx)</strong> rapi di Microsoft Excel &amp; WPS Office 100% offline. Otomatis mengikutsertakan data riil yang relevan.
           </p>
 
           {/* Toggle Pilihan Mode Template */}
-          <div className="bg-white/10 backdrop-blur-md p-3 rounded-2xl border border-white/15 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <span>Mode Pengunduhan:</span>
+          <div className="bg-white/10 backdrop-blur-md p-2 rounded-xl border border-white/15 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-white">
+              <span>Mode:</span>
               <button
                 type="button"
                 onClick={() => setUseActiveData(true)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`h-7 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                   useActiveData
-                    ? 'bg-emerald-500 text-white shadow-md'
+                    ? 'bg-emerald-500 text-white shadow-xs'
                     : 'bg-white/10 text-blue-200 hover:bg-white/20'
                 }`}
               >
-                ✓ Sinkron Data Riil Sekolah Aktif
+                ✓ Sinkron Data Riil
               </button>
               <button
                 type="button"
                 onClick={() => setUseActiveData(false)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`h-7 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                   !useActiveData
-                    ? 'bg-emerald-500 text-white shadow-md'
+                    ? 'bg-emerald-500 text-white shadow-xs'
                     : 'bg-white/10 text-blue-200 hover:bg-white/20'
                 }`}
               >
-                Blangko Kosong (+ Contoh)
+                Blangko Kosong
               </button>
             </div>
-            <div className="text-[11px] text-emerald-300 font-mono">
-              {useActiveData ? 'Otomatis mengisi siswa, guru, mapel & TP sekolah' : 'Format formulir kosong siap cetak manual'}
-            </div>
-          </div>
-
-          <div className="pt-2 flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => downloadAllExcel(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs rounded-xl shadow-lg transition-all cursor-pointer"
-              title="Unduh semua template sekaligus dengan data siswa & sekolah saat ini"
-            >
-              <FileSpreadsheet size={16} /> Unduh Semua Tabel Excel (.xlsx) [Sinkron Data Aktif] ({TEMPLATES.length} File)
-            </button>
-            <button
-              onClick={() => downloadAllExcel(false)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl border border-white/20 transition-all cursor-pointer"
-              title="Unduh seluruh format blangko kosong standar"
-            >
-              <FolderDown size={15} /> Unduh Format Blangko Kosong
-            </button>
-            <div className="text-[11px] text-blue-200 flex items-center gap-1.5 font-medium">
-              <Laptop size={14} className="text-emerald-400" /> Standar Excel Laptop Pedalaman Papua • 100% Offline
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => downloadAllExcel(true)}
+                className="w-7 h-7 inline-flex items-center justify-center bg-emerald-500 hover:bg-emerald-600 text-white rounded-md shadow-2xs transition-all cursor-pointer"
+                title={`Unduh Semua Tabel Excel (.xlsx) [Sinkron Data Aktif] (${TEMPLATES.length} File)`}
+                aria-label="Unduh Semua Tabel Excel"
+              >
+                <FileSpreadsheet size={14} />
+              </button>
+              <button
+                onClick={() => downloadAllExcel(false)}
+                className="w-7 h-7 inline-flex items-center justify-center bg-white/15 hover:bg-white/25 text-white rounded-md border border-white/20 transition-all cursor-pointer"
+                title="Unduh Format Blangko Kosong"
+                aria-label="Unduh Format Blangko Kosong"
+              >
+                <FolderDown size={13} />
+              </button>
+              <span className="text-[10.5px] text-emerald-300 font-mono hidden sm:inline">
+                {useActiveData ? 'Data Riil Aktif' : 'Blangko Manual'}
+              </span>
             </div>
           </div>
         </div>
@@ -1765,32 +1628,27 @@ export const TemplateDataSection: React.FC = () => {
       />
 
       {/* PUSAT UNGGAH & IMPOR FILE TEMPLATE (DETEKSI OTOMATIS) */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 rounded-3xl p-6 sm:p-7 text-white shadow-xl border border-blue-700/50 relative overflow-hidden">
+      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 rounded-xl p-3 sm:p-4 text-white shadow-md border border-blue-700/50 relative overflow-hidden">
         <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-blue-500/10 to-transparent pointer-events-none" />
-        <div className="flex flex-wrap items-center justify-between gap-6 relative z-10">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-xs font-bold tracking-wide">
-              <FileUp size={14} className="text-emerald-400" />
+        <div className="flex flex-wrap items-center justify-between gap-3 relative z-10">
+          <div className="space-y-1 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-[10px] font-bold tracking-wide">
+              <FileUp size={12} className="text-emerald-400" />
               <span>Universal Importer & Auto-Detection</span>
             </div>
-            <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+            <h3 className="text-sm sm:text-base font-black text-white tracking-tight leading-tight">
               Pusat Impor Berkas Template Sekolah
             </h3>
-            <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+            <p className="text-[11px] text-blue-100/90 leading-snug">
               Unggah file Excel (<strong>.xlsx</strong>) atau <strong>.csv</strong> hasil unduhan template yang telah Anda isi.
-              Sistem akan <strong>mendeteksi secara otomatis</strong> jenis template (Siswa, Guru, Mapel, KKM, TP, Nilai, Kehadiran, Catatan, P5, Piagam) dan langsung menyimpannya ke database sekolah tanpa batasan baris.
+              Sistem akan <strong>mendeteksi otomatis</strong> jenis template dan langsung menyimpannya ke database sekolah.
             </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-blue-200">
-              <span className="flex items-center gap-1.5"><CheckCircle2 size={13} className="text-emerald-400" /> Otomatis Hubungkan Relasi Antar Data</span>
-              <span className="flex items-center gap-1.5"><CheckCircle2 size={13} className="text-emerald-400" /> Aman untuk Format Excel & WPS Laptop</span>
-              <span className="flex items-center gap-1.5"><CheckCircle2 size={13} className="text-emerald-400" /> 100% Offline Tanpa Internet</span>
-            </div>
           </div>
 
-          <div className="flex flex-col items-center sm:items-end gap-3 w-full sm:w-auto">
-            <label className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3.5 bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-white font-black text-sm rounded-2xl shadow-lg hover:shadow-emerald-500/25 transition-all cursor-pointer transform hover:-translate-y-0.5">
-              <Upload size={18} />
-              <span>{isImporting ? 'Memproses Berkas...' : 'Pilih & Impor Berkas Excel (.xlsx / .csv)'}</span>
+          <div className="flex flex-col items-center sm:items-end gap-2 w-full sm:w-auto">
+            <label className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-8 px-4 bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-white font-black text-xs rounded-lg shadow-md transition-all cursor-pointer">
+              <Upload size={14} />
+              <span>{isImporting ? 'Memproses Berkas...' : 'Impor Berkas (.xlsx / .csv)'}</span>
               <input
                 type="file"
                 accept=".xlsx,.xls,.csv"
@@ -1806,52 +1664,49 @@ export const TemplateDataSection: React.FC = () => {
               />
             </label>
             <span className="text-[10px] text-blue-300 font-medium">
-              Mendukung semua 18 template resmi Kurikulum Merdeka
+              Mendukung semua {TEMPLATES.length} template resmi Kurikulum Merdeka
             </span>
           </div>
         </div>
       </div>
 
       {/* GENERATOR TEMPLATE KHUSUS MASING-MASING MATA PELAJARAN (TP, NILAI, & RAPOR) */}
-      <div className="bg-white rounded-3xl p-6 border-2 border-emerald-500/30 shadow-md space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-emerald-50 text-emerald-700 rounded-2xl border border-emerald-200">
-              <Sparkles size={24} />
+      <div className="bg-white rounded-2xl p-4 border-2 border-emerald-500/30 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200 shrink-0">
+              <Sparkles size={18} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
                   Fitur Otomatis
                 </span>
-                <span className="text-xs text-slate-500 font-bold">
-                  Sesuai Pembaruan TP & Koneksi Rapor
+                <span className="text-[11px] text-slate-500 font-bold">
+                  Sesuai Pembaruan TP &amp; Koneksi Rapor
                 </span>
               </div>
-              <h3 className="text-base sm:text-lg font-black text-slate-900 mt-0.5">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 mt-0.5 leading-tight">
                 Generator Template Khusus Masing-Masing Mata Pelajaran
               </h3>
-              <p className="text-xs text-slate-500">
-                Unduh template resmi per mapel yang otomatis terisi nama peserta didik, kode TP aktif, dan narasi capaian Kurikulum Merdeka.
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={downloadCustomSubjectExcel}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl shadow-md transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-7 px-3 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-[11px] rounded-lg shadow-xs transition-all cursor-pointer"
             >
-              <FileSpreadsheet size={15} />
-              <span>Unduh Excel (.xlsx) {generatorMapel.slice(0, 15)}</span>
+              <FileSpreadsheet size={13} />
+              <span>Excel {generatorMapel.slice(0, 15)}</span>
             </button>
             <button
               type="button"
               onClick={downloadCustomSubjectCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 h-7 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] rounded-lg border border-slate-300 transition-colors cursor-pointer"
             >
-              <Download size={14} />
+              <Download size={12} />
               <span>CSV</span>
             </button>
           </div>
@@ -2058,83 +1913,74 @@ export const TemplateDataSection: React.FC = () => {
               </div>
 
               {/* Action Buttons */}
-              <div className="pt-4 border-t border-slate-100 mt-4 space-y-2">
-                {/* 1. Tombol Unduh / Expor Excel .XLSX */}
-                <button
-                  onClick={() => downloadExcel(item, useActiveData)}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-xs transition-colors cursor-pointer"
-                  title={useActiveData ? 'Unduh Tabel Excel (.xlsx) dengan data sekolah saat ini' : 'Unduh Tabel Excel (.xlsx) format blangko kosong'}
-                >
-                  <FileSpreadsheet size={15} />
-                  <span>
-                    {useActiveData
-                      ? `Unduh Excel (.xlsx) [Data Aktif]`
-                      : 'Unduh Excel (.xlsx) Blangko'}
-                  </span>
-                </button>
+              <div className="pt-3 border-t border-slate-100 mt-3 space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => downloadExcel(item, useActiveData)}
+                    className="inline-flex items-center justify-center gap-1 h-7 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] shadow-2xs transition-colors cursor-pointer"
+                    title={useActiveData ? 'Unduh Tabel Excel (.xlsx) dengan data sekolah saat ini' : 'Unduh Tabel Excel (.xlsx) format blangko kosong'}
+                  >
+                    <FileSpreadsheet size={12} />
+                    <span>{useActiveData ? 'Unduh .xlsx' : 'Blangko .xlsx'}</span>
+                  </button>
 
-                {/* 2. Tombol Impor / Upload File Template Ini */}
-                <label className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-xs transition-all cursor-pointer hover:shadow-md">
-                  <Upload size={14} />
-                  <span>Impor File Template Ini (.xlsx/.csv)</span>
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        handleImportSpecificTemplate(item.id, f);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </label>
+                  <label className="inline-flex items-center justify-center gap-1 h-7 px-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] shadow-2xs transition-all cursor-pointer">
+                    <Upload size={12} />
+                    <span>Impor File</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          handleImportSpecificTemplate(item.id, f);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
 
-                {/* Opsi Cepat Unduh Alternatif */}
-                <div className="flex items-center justify-between text-[10px] px-1">
+                {/* Tombol Sekunder: Format Alternatif, Pratinjau, CSV, dan Salin */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setPreviewTemplate(item)}
+                    className="flex-1 inline-flex items-center justify-center gap-1 h-6 px-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer"
+                    title="Pratinjau Tabel di Layar"
+                  >
+                    <Eye size={11} />
+                    <span>Lihat</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => downloadExcel(item, !useActiveData)}
-                    className="text-slate-600 hover:text-blue-900 hover:underline font-bold cursor-pointer"
+                    className="h-6 px-2 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer"
+                    title={useActiveData ? 'Unduh Format Blangko' : 'Unduh Dengan Data Riil'}
                   >
-                    ↳ Unduh {useActiveData ? 'Format Blangko' : 'Dengan Data Riil'}
-                  </button>
-                  <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    Siap Impor & Expor
-                  </span>
-                </div>
-
-                {/* Tombol Sekunder: Lihat Pratinjau, CSV, dan Salin */}
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => setPreviewTemplate(item)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
-                    title="Pratinjau Tabel di Layar"
-                  >
-                    <Eye size={13} />
-                    <span>Lihat Tabel</span>
+                    {useActiveData ? 'Blangko' : 'Data Riil'}
                   </button>
 
                   <button
                     onClick={() => downloadCsvIndo(item, useActiveData)}
-                    className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                    className="h-6 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-0.5"
                     title="Unduh format CSV Excel (pemisah titik koma ;)"
                   >
-                    <Download size={13} className="inline mr-1" />
+                    <Download size={11} />
                     <span>CSV</span>
                   </button>
 
                   <button
                     onClick={() => copyToClipboard(item, useActiveData)}
-                    className={`py-1.5 px-2.5 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                    className={`h-6 w-6 inline-flex items-center justify-center rounded-md border text-[10.5px] transition-colors cursor-pointer ${
                       isCopied
                         ? 'bg-emerald-100 border-emerald-300 text-emerald-800 font-bold'
                         : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
                     }`}
                     title="Salin data tabel ke clipboard (Bisa langsung Paste ke Excel)"
                   >
-                    {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                    {isCopied ? <Check size={11} /> : <Copy size={11} />}
                   </button>
                 </div>
               </div>

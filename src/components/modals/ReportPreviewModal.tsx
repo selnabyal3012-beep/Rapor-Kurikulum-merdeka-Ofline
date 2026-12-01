@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Printer,
   ChevronLeft,
   ChevronRight,
   Eye,
+  EyeOff,
   FileText,
   School,
   User,
@@ -20,11 +21,16 @@ import { ReportCoverPage } from '../common/ReportCoverPage';
 import { ReportSchoolIdentityPage } from '../common/ReportSchoolIdentityPage';
 import { ReportStudentIdentityPage } from '../common/ReportStudentIdentityPage';
 import { getFaseFromKelas, PaperSize } from '../../types';
-import { generateReportDescriptionFromTP } from '../../utils/tpDescriptionHelper';
+import { generateReportDescriptionFromTP, matchesCanonicalSubject } from '../../utils/tpDescriptionHelper';
 import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import { triggerSafePrint } from '../../utils/printHelper';
 import { AVAILABLE_FONTS, AVAILABLE_SIZES } from '../common/PrintTypographyControl';
 import { ReportBottomSection } from '../print/ReportBottomSection';
-import { ReportAcademicHeaderAndScores, ReportExtracurricularTable } from '../print/ReportAcademicTables';
+import {
+  ReportAcademicHeaderAndScores,
+  ReportExtracurricularTable,
+  splitAcademicScoresForPages
+} from '../print/ReportAcademicTables';
 
 interface ReportPreviewModalProps {
   isOpen: boolean;
@@ -49,12 +55,28 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
     printFontSize,
     setPrintFontSize,
     printLineHeight,
+    printLogoScale,
+    setPrintLogoScale,
     paperSize,
     setPaperSize,
     paperOrientation,
     setPaperOrientation,
-    paperMargins
+    paperMargins,
+    setPaperMargins,
+    printScale,
+    setPrintScale,
+    paperWidthPercent,
+    setPaperWidthPercent,
+    printShowEkskul,
+    setPrintShowEkskul,
+    printShowMapelPilihan,
+    setPrintShowMapelPilihan
   } = useApp();
+
+  const adjustMargin = (side: 'top' | 'bottom' | 'left' | 'right', delta: number) => {
+    const next = Math.max(0, Math.min(60, (paperMargins[side] ?? 0) + delta));
+    setPaperMargins({ ...paperMargins, [side]: next });
+  };
 
   const [activeTab, setActiveTab] = useState<'semua' | 'kaver' | 'sekolah' | 'siswa' | 'nilai' | 'ttd' | 'p5'>('semua');
   const [zoomLevel, setZoomLevel] = useState<number>(100);
@@ -65,7 +87,15 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
       ? `${paperSpec.heightMm}mm ${paperSpec.widthMm}mm`
       : `${paperSpec.widthMm}mm ${paperSpec.heightMm}mm`;
   const reportFontCss = getReportFontCssStack(printFontFamily);
-  const sheetMaxWClass = paperOrientation === 'landscape' ? 'max-w-6xl' : 'max-w-4xl';
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -103,11 +133,13 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   };
 
   // Nilai akademik siswa
-  const studentScores = db.mataPelajaran.map((m) => {
+  const studentScores = db.mataPelajaran
+    .filter((m) => (printShowMapelPilihan ? true : m.kelompok !== 'Pilihan'))
+    .map((m) => {
     const sc = db.nilaiAkademik.find(
       (n) =>
         matchesStudentScore(n, currentStudent) &&
-        n.mataPelajaran === m.mataPelajaran &&
+        matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
         n.kelas === selectedKelas &&
         n.semester === selectedSemester
     );
@@ -161,6 +193,8 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
       }
     };
   });
+  const { hasPart2 } = splitAcademicScoresForPages(studentScores);
+  const totalPages = hasPart2 ? 6 : 5;
 
   // Ekstrakurikuler
   const studentEkskul = db.ekstrakurikuler.filter(
@@ -184,23 +218,35 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   );
 
   const waliKelasData = db.kelas.find((k) => k.namaKelas === selectedKelas);
-  const matchedTeacher = db.guru.find((g) => g.namaGuru === waliKelasData?.waliKelas) || db.guru[0];
   const waliKelasGuru = {
-    namaGuru: db.sekolah.waliKelas || matchedTeacher?.namaGuru || 'Yohana Ibu, S.Pd',
-    nip: db.sekolah.nipWaliKelas || matchedTeacher?.nip || '-'
+    namaGuru: db.sekolah.waliKelas || waliKelasData?.waliKelas || 'Selpius Nabyal, S.Pd.Gr',
+    nip: db.sekolah.nipWaliKelas || '-'
   };
 
   const handlePrint = () => {
-    window.print();
+    triggerSafePrint({
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/80 backdrop-blur-md overflow-hidden animate-in fade-in duration-200 print:static print:inset-auto print:bg-white print:overflow-visible">
+    <div className="fixed inset-0 z-50 flex flex-col bg-white overflow-hidden animate-in fade-in duration-200 print:static print:inset-auto print:bg-white print:overflow-visible print:block print:h-auto">
       <style>{`
         @media print {
           @page {
             size: ${finalPageCssSize};
             margin: ${paperMargins.top}mm ${paperMargins.right}mm ${paperMargins.bottom}mm ${paperMargins.left}mm;
+          }
+          .report-preview-zoom-stage {
+            transform: none !important;
+            zoom: 1 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            background: #ffffff !important;
+          }
+          .print-last-sheet {
+            page-break-after: auto !important;
+            break-after: auto !important;
           }
         }
       `}</style>
@@ -276,26 +322,28 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
             <button
               type="button"
               onClick={() => setPaperOrientation('portrait')}
-              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+              className={`w-7 h-7 inline-flex items-center justify-center rounded cursor-pointer ${
                 paperOrientation === 'portrait'
                   ? 'bg-emerald-600 text-white'
                   : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
               }`}
               title="Bentuk Kertas Vertikal (Portrait)"
+              aria-label="Kertas Vertikal"
             >
-              ▯ Vertikal
+              <span className="inline-block w-2.5 h-3.5 border-2 border-current rounded-[2px]" />
             </button>
             <button
               type="button"
               onClick={() => setPaperOrientation('landscape')}
-              className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
+              className={`w-7 h-7 inline-flex items-center justify-center rounded cursor-pointer ${
                 paperOrientation === 'landscape'
                   ? 'bg-indigo-600 text-white'
                   : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
               }`}
               title="Bentuk Kertas Horizontal (Landscape)"
+              aria-label="Kertas Horizontal"
             >
-              ▭ Horizontal
+              <span className="inline-block w-3.5 h-2.5 border-2 border-current rounded-[2px]" />
             </button>
           </div>
 
@@ -368,6 +416,103 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
             </div>
           </div>
 
+          {/* Perkecil / Perbesar Logo di dalam Rapor */}
+          <div className="inline-flex items-center bg-slate-800 px-2 py-0.5 rounded-lg border border-slate-700 text-xs gap-1">
+            <span className="text-[10px] text-slate-400 font-bold uppercase hidden md:inline">Logo:</span>
+            <button
+              type="button"
+              onClick={() => setPrintLogoScale(Math.max(50, printLogoScale - 10))}
+              className="px-1.5 py-0.5 hover:bg-slate-700 text-slate-300 rounded text-[10px] font-bold cursor-pointer"
+              title="Perkecil Ukuran Logo Rapor"
+            >
+              -
+            </button>
+            <span className="text-[11px] font-mono font-bold text-emerald-300">{printLogoScale}%</span>
+            <button
+              type="button"
+              onClick={() => setPrintLogoScale(Math.min(200, printLogoScale + 10))}
+              className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-black cursor-pointer"
+              title="Perbesar Ukuran Logo Rapor"
+            >
+              +
+            </button>
+          </div>
+
+          {/* Lebar & Besar / Kecil Kertas */}
+          <div className="inline-flex items-center bg-slate-800 px-2 py-0.5 rounded-lg border border-cyan-600/60 text-xs gap-1">
+            <span className="text-[10px] text-cyan-300 font-bold hidden md:inline">Lebar:</span>
+            <button
+              type="button"
+              onClick={() => setPaperWidthPercent(Math.max(70, paperWidthPercent - 5))}
+              className="px-1.5 py-0.5 hover:bg-slate-700 text-slate-200 rounded text-[10px] font-bold cursor-pointer"
+              title="Perkecil Lebar Kertas (-5%)"
+            >
+              -
+            </button>
+            <span className="text-[11px] font-mono font-bold text-cyan-300">{paperWidthPercent}%</span>
+            <button
+              type="button"
+              onClick={() => setPaperWidthPercent(Math.min(160, paperWidthPercent + 5))}
+              className="px-1.5 py-0.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-[10px] font-black cursor-pointer"
+              title="Perbesar Lebar Kertas (+5%)"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="inline-flex items-center bg-slate-800 px-2 py-0.5 rounded-lg border border-slate-700 text-xs gap-1">
+            <span className="text-[10px] text-amber-300 font-bold hidden md:inline">Skala:</span>
+            <button
+              type="button"
+              onClick={() => setPrintScale(Math.max(60, printScale - 5))}
+              className="px-1.5 py-0.5 hover:bg-slate-700 text-slate-200 rounded text-[10px] font-bold cursor-pointer"
+              title="Perkecil Ukuran Kertas (-5%)"
+            >
+              -
+            </button>
+            <span className="text-[11px] font-mono font-bold text-amber-300">{printScale}%</span>
+            <button
+              type="button"
+              onClick={() => setPrintScale(Math.min(160, printScale + 5))}
+              className="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] font-black cursor-pointer"
+              title="Perbesar Ukuran Kertas (+5%)"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="inline-flex items-center bg-slate-800 px-1.5 py-0.5 rounded-lg border border-slate-700 text-[10px] gap-1">
+            {(
+              [
+                { side: 'left', short: 'Ki', title: 'Samping Kiri' },
+                { side: 'right', short: 'Ka', title: 'Samping Kanan' },
+                { side: 'top', short: 'At', title: 'Atas' },
+                { side: 'bottom', short: 'Bw', title: 'Bawah' }
+              ] as const
+            ).map(({ side, short, title }) => (
+              <div key={side} className="inline-flex items-center gap-0.5 bg-slate-900 px-1 py-0.5 rounded border border-slate-700">
+                <span className="text-slate-400 font-bold" title={title}>{short}</span>
+                <button
+                  type="button"
+                  onClick={() => adjustMargin(side, -2)}
+                  className="px-1 hover:bg-slate-700 text-slate-200 rounded font-black cursor-pointer"
+                  title={`Perkecil ${title}`}
+                >
+                  -
+                </button>
+                <span className="font-mono text-indigo-300 font-bold">{paperMargins[side]}</span>
+                <button
+                  type="button"
+                  onClick={() => adjustMargin(side, 2)}
+                  className="px-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-black cursor-pointer"
+                  title={`Perbesar ${title}`}
+                >
+                  +
+                </button>
+              </div>
+            ))}
+          </div>
+
           {/* Zoom controls */}
           <div className="inline-flex items-center bg-slate-800 p-0.5 rounded-lg border border-slate-700 text-xs text-slate-300">
             <button
@@ -387,14 +532,46 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
             </button>
           </div>
 
+          {/* Toggle Show/Hide Mapel Pilihan */}
+          <button
+            type="button"
+            onClick={() => setPrintShowMapelPilihan(!printShowMapelPilihan)}
+            className={`h-7 px-2 inline-flex items-center gap-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              printShowMapelPilihan
+                ? 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-sky-500/40'
+                : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/50'
+            }`}
+            title={printShowMapelPilihan ? 'Sembunyikan Mata Pelajaran Pilihan' : 'Tampilkan Mata Pelajaran Pilihan'}
+          >
+            {printShowMapelPilihan ? <Eye size={12} /> : <EyeOff size={12} />}
+            <span>{printShowMapelPilihan ? 'Sembunyikan Mapel Pilihan' : 'Tampilkan Mapel Pilihan'}</span>
+          </button>
+
+          {/* Toggle Show/Hide Ekstrakurikuler */}
+          <button
+            type="button"
+            onClick={() => setPrintShowEkskul(!printShowEkskul)}
+            className={`h-7 px-2 inline-flex items-center gap-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              printShowEkskul
+                ? 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border-emerald-500/40'
+                : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/50'
+            }`}
+            title={printShowEkskul ? 'Sembunyikan tabel Ekstrakurikuler' : 'Tampilkan tabel Ekstrakurikuler'}
+          >
+            {printShowEkskul ? <Eye size={12} /> : <EyeOff size={12} />}
+            <span>{printShowEkskul ? 'Sembunyikan Ekskul' : 'Tampilkan Ekskul'}</span>
+          </button>
+
           {/* Print Button */}
           <button
+            type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer transition-all hover:scale-102 ring-2 ring-emerald-400/40"
-            title="Cetak langsung lembar rapor ini ke Printer / PDF"
+            className="h-7 px-2.5 inline-flex items-center gap-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-lg text-xs font-extrabold shadow-xs cursor-pointer transition-all ring-1 ring-emerald-400/40"
+            title="Cetak Sekarang (Printer / PDF)"
+            aria-label="Cetak Sekarang"
           >
-            <Printer size={15} className="text-amber-300" />
-            <span>CETAK SEKARANG</span>
+            <Printer size={14} className="text-amber-300" />
+            <span>Cetak</span>
           </button>
 
           {/* Close Modal */}
@@ -460,7 +637,7 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
           >
-            📄 Hal 4 (Nilai)
+            📄 {hasPart2 ? 'Hal 4-5 (Nilai)' : 'Hal 4 (Nilai)'}
           </button>
           <button
             onClick={() => setActiveTab('ttd')}
@@ -470,7 +647,7 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
           >
-            📝 Hal 5 (Catatan & TTD)
+            📝 {hasPart2 ? 'Hal 6 (Ekskul & TTD)' : 'Hal 5 (Ekskul & TTD)'}
           </button>
         </div>
 
@@ -480,40 +657,44 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
       </div>
 
       {/* Main Preview Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-950/60 print:p-0 print:overflow-visible print:bg-white flex justify-center">
+      <div className="flex-1 overflow-auto p-3 sm:p-6 bg-white print:p-0 print:overflow-visible print:bg-white print:block flex justify-center">
         <div
-          className={`space-y-8 transition-transform origin-top w-full ${
+          className={`report-preview-zoom-stage space-y-6 transition-transform origin-top w-fit min-w-0 bg-white ${
             paperOrientation === 'landscape'
-              ? 'max-w-6xl report-paper-sheet--landscape'
-              : 'max-w-4xl report-paper-sheet--portrait'
-          } print:max-w-none print:transform-none`}
-          style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
+              ? 'report-paper-sheet--landscape'
+              : 'report-paper-sheet--portrait'
+          } print:max-w-none print:w-full print:space-y-0`}
+          style={{
+            transform: `scale(${zoomLevel / 100})`,
+            transformOrigin: 'top center',
+            ['--screen-paper-zoom' as string]: '1'
+          }}
         >
           {/* HAL 1: KAVER */}
           {(activeTab === 'semua' || activeTab === 'kaver') && (
-            <div className="bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden print:border-none print:shadow-none print-page-break print:m-0 print:p-0">
+            <div className={`report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print-page-break print:m-0 mx-auto ${activeTab === 'kaver' ? 'print-last-sheet' : ''}`}>
               <ReportCoverPage sekolah={db.sekolah} student={currentStudent} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
             </div>
           )}
 
           {/* HAL 2: SEKOLAH */}
           {(activeTab === 'semua' || activeTab === 'sekolah') && (
-            <div className="bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden print:border-none print:shadow-none print-page-break print:m-0 print:p-0">
+            <div className={`report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print-page-break print:m-0 mx-auto ${activeTab === 'sekolah' ? 'print-last-sheet' : ''}`}>
               <ReportSchoolIdentityPage sekolah={db.sekolah} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
             </div>
           )}
 
           {/* HAL 3: SISWA */}
           {(activeTab === 'semua' || activeTab === 'siswa') && (
-            <div className="bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden print:border-none print:shadow-none print-page-break print:m-0 print:p-0">
+            <div className={`report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print-page-break print:m-0 mx-auto ${activeTab === 'siswa' ? 'print-last-sheet' : ''}`}>
               <ReportStudentIdentityPage sekolah={db.sekolah} student={currentStudent} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
             </div>
           )}
 
-          {/* HAL 4: LEMBAR NILAI */}
+          {/* HAL 4: LEMBAR NILAI (BAGIAN 1) */}
           {(activeTab === 'semua' || activeTab === 'nilai') && (
             <div
-              className="report-typography-scope report-paper-sheet bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0 print-page-break text-slate-900"
+              className="report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0 print-page-break text-slate-900"
               style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
             >
               <ReportAcademicHeaderAndScores
@@ -523,21 +704,46 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                 selectedFase={getFaseFromKelas(selectedKelas)}
                 semester={selectedSemester}
                 studentScores={studentScores}
+                pagePart={hasPart2 ? 'part1' : 'all'}
               />
-              <div className="pt-3 border-t border-slate-300 flex justify-between text-[10px] text-slate-500 font-mono mt-4">
+              <div className="pt-3 border-t border-slate-300 flex justify-between text-[10px] text-slate-500 font-mono mt-4 no-print">
                 <span>Rapor Peserta Didik • {currentStudent.namaSiswa}</span>
-                <span>Halaman 4 dari 5</span>
+                <span>Halaman 4 dari {totalPages}</span>
               </div>
             </div>
           )}
 
-          {/* HAL 5: EKSTRAKURIKULER, CATATAN WALI, KETIDAKHADIRAN, KEPUTUSAN (SEM 2) & TTD */}
-          {(activeTab === 'semua' || activeTab === 'ttd') && (
+          {/* HAL 5: LANJUTAN LEMBAR NILAI (BAGIAN 2 + MUATAN LOKAL) */}
+          {(activeTab === 'semua' || activeTab === 'nilai') && hasPart2 && (
             <div
-              className="report-typography-scope report-paper-sheet bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0 print-page-break text-slate-900"
+              className="report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0 print-page-break text-slate-900"
               style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
             >
-              <ReportExtracurricularTable studentEkskul={studentEkskul} />
+              <ReportAcademicHeaderAndScores
+                student={currentStudent}
+                sekolah={db.sekolah}
+                selectedKelas={selectedKelas}
+                selectedFase={getFaseFromKelas(selectedKelas)}
+                semester={selectedSemester}
+                studentScores={studentScores}
+                pagePart="part2"
+              />
+              <div className="pt-3 border-t border-slate-300 flex justify-between text-[10px] text-slate-500 font-mono mt-4 no-print">
+                <span>Rapor Peserta Didik • {currentStudent.namaSiswa}</span>
+                <span>Halaman 5 dari {totalPages}</span>
+              </div>
+            </div>
+          )}
+
+          {/* HAL 6: EKSTRAKURIKULER, KETIDAKHADIRAN, KEPUTUSAN (SEM 2) & TTD */}
+          {(activeTab === 'semua' || activeTab === 'ttd') && (
+            <div
+              className="report-typography-scope report-paper-sheet bg-white border border-slate-200 shadow-2xs overflow-hidden print:border-none print:shadow-none print:p-0 print:m-0 print-last-sheet text-slate-900"
+              style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+            >
+              {printShowEkskul && (
+                <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+              )}
 
               {/* Catatan Wali Kelas, Ketidakhadiran, Keputusan (Semester 2) & Tanda Tangan */}
               <ReportBottomSection
@@ -551,9 +757,9 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                 keputusan={studentDecision}
               />
 
-              <div className="pt-4 border-t border-slate-300 flex justify-between text-[10px] text-slate-500 font-mono mt-6">
+              <div className="pt-4 border-t border-slate-300 flex justify-between text-[10px] text-slate-500 font-mono mt-6 no-print">
                 <span>Rapor Peserta Didik • {currentStudent.namaSiswa}</span>
-                <span>Halaman 5 dari 5</span>
+                <span>Halaman {totalPages} dari {totalPages}</span>
               </div>
             </div>
           )}

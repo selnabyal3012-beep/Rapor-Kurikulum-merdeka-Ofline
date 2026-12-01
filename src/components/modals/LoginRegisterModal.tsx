@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, CheckCircle, AlertCircle, UserPlus, LogIn, Laptop } from 'lucide-react';
+import { X, CheckCircle, AlertCircle, UserPlus, LogIn, Laptop, WifiOff, FileDown } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { UserAccount } from '../../types';
 import { auth } from '../../services/firebase';
 import { usePWA } from '../../hooks/usePWA';
 import { InstallPcModal } from './InstallPcModal';
+import { downloadFullAppBundleHtml } from '../../utils/htmlExportHelper';
 import operatorSelpiusImg from '../../assets/operator-selpius.png';
 
 interface LoginRegisterModalProps {
@@ -20,20 +21,22 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
   defaultMode = 'login',
   lockUntilLogin = false
 }) => {
-  const { db, login, registerUser, currentUser, loginWithGoogle } = useApp();
-  const { isInstallable, isInstalled, triggerInstall } = usePWA();
+  const { db, login, registerUser, currentUser, loginWithGoogle, showSaveNotification } = useApp();
+  const { isOnline, isInstallable, isInstalled, isOfflineReady, isStandaloneFile, triggerInstall } = usePWA();
   const [mode, setMode] = useState<'login' | 'register'>(defaultMode);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [isDownloadingOffline, setIsDownloadingOffline] = useState(false);
 
   // Form states matching desktop login layout
   const [username, setUsername] = useState('SelNab');
   const [password, setPassword] = useState('SelNab');
-  const [selectedOperator, setSelectedOperator] = useState('Selpius Nabyal,S.Pd');
+  const [selectedOperator, setSelectedOperator] = useState('Selpius Nabyal,S.Pd.Gr');
   const [hidePassword, setHidePassword] = useState(true);
 
   // Register form states
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regHidePassword, setRegHidePassword] = useState(true);
   const [regNama, setRegNama] = useState('');
   const [regRole, setRegRole] = useState<'Administrator' | 'Wali Kelas' | 'Guru Mapel' | 'Kepala Sekolah'>('Wali Kelas');
   const [regNip, setRegNip] = useState('');
@@ -50,9 +53,12 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
   if (!isOpen) return null;
 
   const operatorOptions = [
-    { label: 'Selpius Nabyal,S.Pd', username: 'SelNab' },
+    { label: 'Selpius Nabyal,S.Pd.Gr', username: 'SelNab' },
     ...db.users
-      .filter((u) => u.username.toLowerCase() !== 'selnab')
+      .filter((u) => {
+        const uname = u.username.toLowerCase();
+        return uname !== 'selnab' && uname !== 'agusrama' && uname !== 'kepsek';
+      })
       .map((u) => ({
         label: u.namaLengkap,
         username: u.username
@@ -101,15 +107,16 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
   const handleRegisterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
-    if (!regUsername.trim() || !regPassword.trim() || !regNama.trim()) {
-      setMessage({ text: 'Mohon lengkapi username, password, dan nama lengkap!', type: 'error' });
+    if (!regUsername.trim() || !regPassword.trim()) {
+      setMessage({ text: 'Mohon lengkapi User Name dan Password untuk daftar baru!', type: 'error' });
       return;
     }
 
+    const displayName = regNama.trim() || regUsername.trim();
     const newUser: UserAccount = {
       username: regUsername.trim(),
       password: regPassword,
-      namaLengkap: regNama.trim(),
+      namaLengkap: displayName,
       role: regRole,
       nip: regNip.trim() || '-',
       createdAt: new Date().toISOString().slice(0, 10)
@@ -153,6 +160,18 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
           <h2 className="text-[#00FFFF] font-extrabold text-sm sm:text-[18px] tracking-tight leading-snug uppercase">
             SELAMAT DATANG KANTI EBKIN A APLIKASI RAPOR DAM YANANDIM ATI
           </h2>
+          <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/40 text-[10px] font-bold text-emerald-300">
+            <WifiOff size={11} />
+            <span>
+              {isStandaloneFile
+                ? 'Mode File Offline Portabel Aktif — Buka & Cetak Rapor Tanpa Internet'
+                : !isOnline
+                ? 'Mode Offline Papua Pedalaman Aktif — Klik Masuk (Tanpa Internet)'
+                : isOfflineReady
+                ? 'Siap Mode Offline Papua Pedalaman — Klik Masuk Tanpa Internet'
+                : 'Bisa Digunakan Offline Tanpa Internet (Login Lokal: SelNab)'}
+            </span>
+          </div>
         </div>
 
         {mode === 'login' ? (
@@ -271,35 +290,45 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
                 <div className="w-[132px] h-[182px] border border-[#e2e2e2] ring-1 ring-[#686868] bg-black overflow-hidden shadow-md">
                   <img
                     src={operatorSelpiusImg}
-                    alt="Oleh: Selpius Nabyal, S.Pd"
+                    alt="Oleh: Selpius Nabyal,S.Pd.Gr"
                     className="w-full h-full object-cover object-top"
                   />
                 </div>
                 <span className="mt-1.5 text-[#00FFFF] font-bold text-[11px] text-center leading-tight">
-                  Oleh: {selectedOperator || 'Selpius Nabyal,S.Pd'}
+                  Oleh: {selectedOperator || 'Selpius Nabyal,S.Pd.Gr'}
                 </span>
               </div>
             </div>
 
-            {/* Bottom Three Beveled Black + Cyan Buttons */}
-            <div className="px-5 sm:px-10 pb-4 grid grid-cols-3 gap-4 sm:gap-7">
+            {/* Bottom Beveled Black + Cyan Buttons */}
+            <div className="px-5 sm:px-8 pb-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
               <button
                 type="submit"
-                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm sm:text-base py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
+                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
               >
                 Masuk
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setMode('register');
+                  setMessage(null);
+                }}
+                className="bg-black hover:bg-[#141414] text-[#00FF00] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
+              >
+                Daftar Baru
+              </button>
+              <button
+                type="button"
                 onClick={handleBatal}
-                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm sm:text-base py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
+                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleCloseOrKeluar}
-                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm sm:text-base py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
+                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] shadow-sm cursor-pointer active:translate-y-px transition-colors"
               >
                 Keluar
               </button>
@@ -307,7 +336,7 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
           </form>
         ) : (
           <form onSubmit={handleRegisterSubmit} className="bg-[#404040] px-6 py-4 space-y-3">
-            <p className="text-[#00FFFF] font-bold text-sm text-center">
+            <p className="text-[#00FFFF] font-bold text-sm sm:text-base text-center">
               Daftar Akun Operator / Guru Baru
             </p>
 
@@ -328,44 +357,78 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-bold text-[#00FFFF] mb-1">Nama Lengkap & Gelar:</label>
-              <input
-                type="text"
-                required
-                value={regNama}
-                onChange={(e) => setRegNama(e.target.value)}
-                placeholder="Contoh: Simon Kalakmabin, S.Pd."
-                className="w-full bg-white text-black font-semibold px-2.5 py-1.5 text-xs border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#00FFFF] mb-1">Username:</label>
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <label
+                  htmlFor="reg-username"
+                  className="w-32 shrink-0 text-[#00FFFF] font-bold text-sm tracking-tight"
+                >
+                  User Name :
+                </label>
                 <input
+                  id="reg-username"
                   type="text"
                   required
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
-                  placeholder="Username baru"
-                  className="w-full bg-white text-black font-semibold px-2.5 py-1.5 text-xs border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
+                  placeholder="............................"
+                  className="flex-1 min-w-0 bg-white text-black font-bold text-sm px-2.5 py-1.5 border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-bold text-[#00FFFF] mb-1">Password:</label>
+
+              <div className="flex items-center gap-3">
+                <label
+                  htmlFor="reg-password"
+                  className="w-32 shrink-0 text-[#00FFFF] font-bold text-sm tracking-tight"
+                >
+                  Password :
+                </label>
                 <input
-                  type="password"
+                  id="reg-password"
+                  type={regHidePassword ? 'password' : 'text'}
                   required
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Password baru"
-                  className="w-full bg-white text-black font-semibold px-2.5 py-1.5 text-xs border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
+                  placeholder="............................"
+                  className="flex-1 min-w-0 bg-white text-black font-bold text-sm px-2.5 py-1.5 border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
                 />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <label
+                  htmlFor="reg-nama"
+                  className="w-32 shrink-0 text-[#00FFFF] font-bold text-xs tracking-tight"
+                >
+                  Nama Operator :
+                </label>
+                <input
+                  id="reg-nama"
+                  type="text"
+                  value={regNama}
+                  onChange={(e) => setRegNama(e.target.value)}
+                  placeholder="Opsional (otomatis sama dengan User Name jika kosong)"
+                  className="flex-1 min-w-0 bg-white text-black font-semibold text-xs px-2.5 py-1.5 border-2 border-t-[#6e6e6e] border-l-[#6e6e6e] border-r-[#f2f2f2] border-b-[#f2f2f2] focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-0.5">
+                <input
+                  id="reg-toggle-hide-password"
+                  type="checkbox"
+                  checked={regHidePassword}
+                  onChange={(e) => setRegHidePassword(e.target.checked)}
+                  className="w-4 h-4 accent-[#1f2937] cursor-pointer"
+                />
+                <label
+                  htmlFor="reg-toggle-hide-password"
+                  className="text-[#00FFFF] font-bold text-xs tracking-tight cursor-pointer select-none"
+                >
+                  Sembunyikan Password
+                </label>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block text-xs font-bold text-[#00FFFF] mb-1">Peran / Jabatan:</label>
                 <select
@@ -396,9 +459,9 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
             <div className="pt-2 grid grid-cols-2 gap-4">
               <button
                 type="submit"
-                className="bg-black hover:bg-[#141414] text-[#00FFFF] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] cursor-pointer"
+                className="bg-black hover:bg-[#141414] text-[#00FF00] font-extrabold text-sm py-1.5 border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] cursor-pointer"
               >
-                Simpan Akun
+                Daftar &amp; Simpan
               </button>
               <button
                 type="button"
@@ -443,7 +506,28 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {!isInstalled && (
+            <button
+              type="button"
+              disabled={isDownloadingOffline}
+              onClick={async () => {
+                try {
+                  setIsDownloadingOffline(true);
+                  await downloadFullAppBundleHtml(db);
+                  showSaveNotification('File Offline (.html) siap pakai di flashdisk/laptop berhasil diunduh!');
+                } catch {
+                  setMessage({ text: 'Gagal menyiapkan file offline (.html).', type: 'error' });
+                } finally {
+                  setIsDownloadingOffline(false);
+                }
+              }}
+              title="Unduh 1 File Aplikasi Offline (.html) untuk dibuka tanpa internet lewat Flashdisk"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[11px] rounded-xs border border-cyan-300 cursor-pointer disabled:opacity-60"
+            >
+              <FileDown size={12} />
+              <span>{isDownloadingOffline ? 'Menyiapkan...' : 'Unduh Offline (.html)'}</span>
+            </button>
+
+            {!isInstalled && !isStandaloneFile && (
               <button
                 type="button"
                 onClick={async () => {
@@ -464,6 +548,13 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
             <button
               type="button"
               onClick={async () => {
+                if (!isOnline) {
+                  setMessage({
+                    text: 'Perangkat sedang offline. Silakan langsung klik tombol "Masuk" di atas dengan Username & Password lokal (default: SelNab / SelNab) tanpa internet.',
+                    type: 'success'
+                  });
+                  return;
+                }
                 try {
                   await loginWithGoogle();
                   if (auth.currentUser) {
@@ -477,7 +568,11 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
                   setMessage({ text: errMsg, type: 'error' });
                 }
               }}
-              className="inline-flex items-center gap-2 px-3 py-1 bg-white hover:bg-slate-100 text-slate-800 font-bold text-[11px] rounded-xs border border-slate-400 cursor-pointer"
+              className={`inline-flex items-center gap-2 px-3 py-1 font-bold text-[11px] rounded-xs border cursor-pointer ${
+                isOnline
+                  ? 'bg-white hover:bg-slate-100 text-slate-800 border-slate-400'
+                  : 'bg-slate-700 text-slate-300 border-slate-500'
+              }`}
             >
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
                 <path
@@ -497,7 +592,7 @@ export const LoginRegisterModal: React.FC<LoginRegisterModalProps> = ({
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                 />
               </svg>
-              <span>Masuk Google (Cloud)</span>
+              <span>{isOnline ? 'Masuk Google (Cloud)' : 'Cloud (Butuh Internet)'}</span>
             </button>
           </div>
         </div>

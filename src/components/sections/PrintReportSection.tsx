@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Printer,
   FileText,
@@ -23,19 +23,33 @@ import {
   Minimize2,
   EyeOff,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Zap,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Image as ImageIcon,
+  PanelRightClose,
+  PanelRightOpen,
+  SlidersHorizontal
 } from 'lucide-react';
 import { useApp, PAPER_SIZE_MAP, getReportFontCssStack } from '../../context/AppContext';
 import { ClassLevel, SemesterType } from '../../types';
 import { LogoKabupaten, LogoTutWuriHandayani } from '../common/OfficialLogos';
-import { ReportCoverPage } from '../common/ReportCoverPage';
+import { ReportCoverPage, CoverLogoEditorModal } from '../common/ReportCoverPage';
 import { ReportSchoolIdentityPage } from '../common/ReportSchoolIdentityPage';
 import { ReportStudentIdentityPage } from '../common/ReportStudentIdentityPage';
+import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { PrintTypographyControl } from '../common/PrintTypographyControl';
 import { generateReportDescriptionFromTP } from '../../utils/tpDescriptionHelper';
 import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import { triggerSafePrint } from '../../utils/printHelper';
 import { ReportBottomSection } from '../print/ReportBottomSection';
-import { ReportAcademicHeaderAndScores, ReportExtracurricularTable } from '../print/ReportAcademicTables';
+import {
+  ReportAcademicHeaderAndScores,
+  ReportExtracurricularTable,
+  splitAcademicScoresForPages
+} from '../print/ReportAcademicTables';
 
 function getNextClass(current: ClassLevel): string {
   switch (current) {
@@ -95,6 +109,7 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     selectedSemester,
     setSelectedSemester,
     selectedFase,
+    filteredStudent,
     printTargetStudentId,
     setPrintTargetStudentId,
     setActiveMenu,
@@ -115,15 +130,86 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     paperOrientation,
     setPaperOrientation,
     paperMargins,
-    openClearDataModal
+    setPaperMargins,
+    printScale,
+    setPrintScale,
+    paperWidthPercent,
+    setPaperWidthPercent,
+    printLogoScale,
+    setPrintLogoScale,
+    printShowEkskul,
+    setPrintShowEkskul,
+    printShowMapelPilihan,
+    setPrintShowMapelPilihan,
+    openClearDataModal,
+    updateSekolah
   } = useApp();
 
+  const [tempatTanggalInput, setTempatTanggalInput] = useState<string>(
+    db.sekolah.tempatTanggalRapor ||
+      (db.sekolah.tempatRapor && db.sekolah.tanggalRapor
+        ? `${db.sekolah.tempatRapor}, ${db.sekolah.tanggalRapor}`
+        : db.sekolah.tanggalRapor || '')
+  );
+  const [pengesahanOleh, setPengesahanOleh] = useState<string>('Kepala Sekolah');
+
+  useEffect(() => {
+    if (db.sekolah.tempatTanggalRapor) {
+      setTempatTanggalInput(db.sekolah.tempatTanggalRapor);
+    }
+  }, [db.sekolah.tempatTanggalRapor]);
+
+  const handleTempatTanggalChange = (val: string) => {
+    setTempatTanggalInput(val);
+    updateSekolah({
+      ...db.sekolah,
+      tempatTanggalRapor: val
+    });
+  };
+
+  const [isTopControlsCollapsed, setIsTopControlsCollapsed] = useState<boolean>(true);
+  const [isFullPaperWidth, setIsFullPaperWidth] = useState<boolean>(true);
+  const [logoEditorModalOpen, setLogoEditorModalOpen] = useState<boolean>(false);
+  const paperStageRef = useRef<HTMLDivElement>(null);
+  const [deskWidthPx, setDeskWidthPx] = useState<number>(0);
+
+  const paperSpec = PAPER_SIZE_MAP[paperSize] || PAPER_SIZE_MAP.F4;
+  const effectivePaperWidthMm = paperOrientation === 'landscape' ? paperSpec.heightMm : paperSpec.widthMm;
+  const effectivePaperHeightMm = paperOrientation === 'landscape' ? paperSpec.widthMm : paperSpec.heightMm;
   const finalPageCssSize = getPaperCssSize(paperSize, paperOrientation);
   const reportFontCss = getReportFontCssStack(printFontFamily);
-  const sheetMaxWClass =
+  const sheetOrientationClass =
     paperOrientation === 'landscape'
-      ? 'max-w-6xl report-paper-sheet--landscape'
-      : 'max-w-4xl report-paper-sheet--portrait';
+      ? 'report-paper-sheet--landscape'
+      : 'report-paper-sheet--portrait';
+
+  useEffect(() => {
+    const el = paperStageRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) {
+        setDeskWidthPx(el.clientWidth);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(() => measure());
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const sheetPhysicalPxWidth = effectivePaperWidthMm * ((paperWidthPercent || 100) / 100) * (96 / 25.4);
+  const fitScreenRatio =
+    isFullPaperWidth && deskWidthPx > 0
+      ? Math.min(1.36, Math.max(0.42, (deskWidthPx - 32) / sheetPhysicalPxWidth))
+      : 1;
+  const effectiveScreenZoom = isFullPaperWidth
+    ? Math.min(1.48, Math.max(0.4, fitScreenRatio * ((printScale || 100) / 100)))
+    : (printScale || 100) / 100;
+  const displayedPaperWidthPx = Math.round(sheetPhysicalPxWidth * effectiveScreenZoom);
 
   const adjustFontSize = (direction: 'up' | 'down') => {
     const cur = parseFloat(printFontSize) || 11;
@@ -134,6 +220,33 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     const nextStr = `${next}pt`;
     setPrintFontSize(nextStr);
     showSaveNotification(`Ukuran huruf cetak diubah ke ${nextStr}`);
+  };
+
+  const adjustPaperMargin = (side: 'top' | 'bottom' | 'left' | 'right', delta: number) => {
+    const nextVal = Math.max(0, Math.min(60, (paperMargins[side] ?? 0) + delta));
+    setPaperMargins({
+      ...paperMargins,
+      [side]: nextVal
+    });
+    const labels = { top: 'Atas', bottom: 'Bawah', left: 'Kiri', right: 'Kanan' };
+    showSaveNotification(`Batas kertas ${labels[side]} diatur ke ${nextVal} mm`);
+  };
+
+  const adjustPaperScale = (delta: number) => {
+    const next = Math.max(60, Math.min(160, (printScale || 100) + delta));
+    setPrintScale(next);
+  };
+
+  const adjustPaperWidth = (delta: number) => {
+    const next = Math.max(70, Math.min(160, (paperWidthPercent || 100) + delta));
+    setPaperWidthPercent(next);
+  };
+
+  const resetPaperLayout = () => {
+    setPaperMargins({ top: 20, bottom: 20, left: 25, right: 20 });
+    setPrintScale(100);
+    setPaperWidthPercent(100);
+    showSaveNotification('Ukuran, lebar kertas & margin (Kiri/Kanan/Atas/Bawah) dikembalikan ke standar');
   };
 
   // Pilihan semester cetak terpadu: Semester 1, Semester 2, atau Satukan Semester 1 & 2
@@ -164,9 +277,11 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
   const [searchStudent, setSearchStudent] = useState<string>('');
 
   // Mode tampilan panel filter & navigasi scroll cetak (full | compact | hidden)
-  const [filterPanelMode, setFilterPanelMode] = useState<'full' | 'compact' | 'hidden'>('compact');
+  const [filterPanelMode, setFilterPanelMode] = useState<'full' | 'compact' | 'hidden'>('hidden');
   const [scrollBarMode, setScrollBarMode] = useState<'full' | 'compact' | 'hidden'>('full');
   const [showAllStudentChips, setShowAllStudentChips] = useState(false);
+  const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(true);
+  const [showInlineMargins, setShowInlineMargins] = useState(false);
 
   // Filter Mata Pelajaran (Wajib / Pilihan)
   type MapelCategoryFilter = 'semua' | 'wajib' | 'pilihan';
@@ -198,9 +313,20 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     setActivePilihanMapels([]);
   };
 
+  const handleToggleMapelPilihan = () => {
+    const next = !printShowMapelPilihan;
+    setPrintShowMapelPilihan(next);
+    if (next && mapelCategoryFilter === 'wajib') {
+      setMapelCategoryFilter('semua');
+    }
+  };
+
   // Filter Mata Pelajaran berdasarkan kategori dan pilihan aktif untuk dicetak
   const filteredMataPelajaran = useMemo(() => {
     return db.mataPelajaran.filter((m) => {
+      if (!printShowMapelPilihan && m.kelompok === 'Pilihan') {
+        return false;
+      }
       if (mapelCategoryFilter === 'wajib') {
         return m.kelompok === 'Wajib';
       }
@@ -213,21 +339,36 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
       }
       return true;
     });
-  }, [db.mataPelajaran, mapelCategoryFilter, activePilihanMapels]);
+  }, [db.mataPelajaran, mapelCategoryFilter, activePilihanMapels, printShowMapelPilihan]);
+
+  // Sinkronkan filter nama siswa global ke target cetak rapor
+  useEffect(() => {
+    if (
+      filteredStudent &&
+      filteredStudent.kelas === selectedKelas &&
+      printTargetStudentId !== filteredStudent.idSiswa
+    ) {
+      setPrintTargetStudentId(filteredStudent.idSiswa);
+    }
+  }, [filteredStudent, selectedKelas, printTargetStudentId, setPrintTargetStudentId]);
 
   // Siswa pada kelas yang dipilih
   const siswaKelas = useMemo(() => {
     return db.siswa.filter((s) => s.kelas === selectedKelas);
   }, [db.siswa, selectedKelas]);
 
-  // Siswa terfilter dengan pencarian
+  // Siswa terfilter dengan filter nama global & pencarian
   const filteredStudents = useMemo(() => {
-    if (!searchStudent.trim()) return siswaKelas;
+    const base =
+      filteredStudent && filteredStudent.kelas === selectedKelas
+        ? siswaKelas.filter((s) => s.idSiswa === filteredStudent.idSiswa)
+        : siswaKelas;
+    if (!searchStudent.trim()) return base;
     const q = searchStudent.toLowerCase();
-    return siswaKelas.filter(
+    return base.filter(
       (s) => s.namaSiswa.toLowerCase().includes(q) || s.nisn.includes(q) || s.nis.includes(q)
     );
-  }, [siswaKelas, searchStudent]);
+  }, [siswaKelas, searchStudent, filteredStudent, selectedKelas]);
 
   // State untuk Batch Printing (Checkbox pilihan multi siswa)
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
@@ -241,24 +382,32 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
 
   // Siswa saat ini untuk mode Single
   const currentStudent =
-    siswaKelas.find((s) => s.idSiswa === printTargetStudentId) || siswaKelas[0];
+    (filteredStudent && filteredStudent.kelas === selectedKelas ? filteredStudent : undefined) ||
+    siswaKelas.find((s) => s.idSiswa === printTargetStudentId) ||
+    siswaKelas[0];
 
   // Daftar siswa yang akan di-render untuk dicetak
   const studentsToPrint = useMemo(() => {
     if (printScope === 'single') {
       return currentStudent ? [currentStudent] : [];
     }
+    if (filteredStudent && filteredStudent.kelas === selectedKelas) {
+      return [filteredStudent];
+    }
     // Batch mode: ambil siswa yang dicentang
     return siswaKelas.filter((s) => selectedStudentIds.includes(s.idSiswa));
-  }, [printScope, currentStudent, siswaKelas, selectedStudentIds]);
+  }, [printScope, currentStudent, filteredStudent, selectedKelas, siswaKelas, selectedStudentIds]);
 
   // Handler Cetak Otomatis Semua Halaman (Buku Rapor Lengkap 1 s.d. 4)
   const handlePrintAllPages = () => {
-    setPrintMode('keduanya');
-    showSaveNotification('Mempersiapkan pencetakan otomatis semua halaman rapor (Kaver, Satuan Pendidikan, Siswa, Lembar Nilai & Keputusan)...');
-    setTimeout(() => {
-      window.print();
-    }, 150);
+    showSaveNotification('Mempersiapkan pencetakan semua halaman rapor (Kaver, Satuan Pendidikan, Siswa, Lembar Nilai & Keputusan)...');
+    triggerSafePrint({
+      prepareDom: () => {
+        setIsPreviewMode(true);
+        setPrintMode('keduanya');
+      },
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
   };
 
   // Handler Print Standar (Otomatis semua halaman secara default)
@@ -267,55 +416,123 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
   };
 
   const handlePrintCurrentMode = () => {
-    window.print();
+    triggerSafePrint({
+      prepareDom: () => {
+        setIsPreviewMode(true);
+      },
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
   };
 
-  const printSectionIds = [
-    'print-hal-1-kaver',
-    'print-hal-2-sekolah',
-    'print-hal-3-siswa',
-    'print-hal-4-rapor',
-    'print-hal-5-ttd',
-    'print-hal-6-p5'
-  ];
+  const previewSampleHasPart2 = useMemo(() => {
+    const sampleStudent = studentsToPrint[0] || currentStudent;
+    if (!sampleStudent) return true;
+    const semCheck: SemesterType = printSemesterScope === 'Gabungan' ? 'Ganjil' : printSemesterScope;
+    const sampleScores = filteredMataPelajaran.map((m) => {
+      const sc = db.nilaiAkademik.find(
+        (n) =>
+          matchesStudentScore(n, sampleStudent) &&
+          n.mataPelajaran === m.mataPelajaran &&
+          n.kelas === selectedKelas &&
+          n.semester === semCheck
+      );
+      const nilaiAkhir = sc ? sc.nilaiAkhir : 0;
+      return {
+        mapel: m,
+        score: {
+          nilaiAkhir,
+          deskripsiRapor: sc?.deskripsiRapor || '-',
+          deskripsiTercapai: sc?.deskripsiTercapai || '',
+          deskripsiPerluPeningkatan: sc?.deskripsiPerluPeningkatan || ''
+        }
+      };
+    });
+    return splitAcademicScoresForPages(sampleScores).hasPart2;
+  }, [studentsToPrint, currentStudent, printSemesterScope, filteredMataPelajaran, db.nilaiAkademik, selectedKelas]);
+
+  const activeNavPages = useMemo(() => {
+    if (printMode === 'kaver') {
+      return [{ id: 'print-hal-1-kaver', short: '1', label: 'Kaver Rapor', badgeClass: 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300' }];
+    }
+    if (printMode === 'identitas') {
+      return [
+        { id: 'print-hal-2-sekolah', short: '1', label: 'Identitas Sekolah', badgeClass: 'bg-cyan-50 hover:bg-cyan-100 text-cyan-950 border-cyan-300' },
+        { id: 'print-hal-3-siswa', short: '2', label: 'Biodata Siswa', badgeClass: 'bg-purple-50 hover:bg-purple-100 text-purple-950 border-purple-300' }
+      ];
+    }
+    if (printMode === 'akademik') {
+      const list = [
+        { id: 'print-hal-4-rapor', short: '1', label: 'Lembar Nilai', badgeClass: 'bg-blue-50 hover:bg-blue-100 text-blue-950 border-blue-300' }
+      ];
+      if (previewSampleHasPart2) {
+        list.push({ id: 'print-hal-5-nilai', short: '2', label: 'Lanjutan Nilai & Mulok', badgeClass: 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-300' });
+      }
+      list.push({
+        id: 'print-hal-5-ttd',
+        short: previewSampleHasPart2 ? '3' : '2',
+        label: 'Ekskul & Pengesahan',
+        badgeClass: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-emerald-300'
+      });
+      return list;
+    }
+    if (printMode === 'pts') {
+      return [{ id: 'print-hal-pts', short: 'PTS', label: 'Rapor PTS', badgeClass: 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300' }];
+    }
+    if (printMode === 'p5') {
+      return [{ id: 'print-hal-6-p5', short: 'P5', label: 'Rapor P5', badgeClass: 'bg-violet-50 hover:bg-violet-100 text-violet-950 border-violet-300' }];
+    }
+    // Mode Lengkap ('keduanya')
+    const list = [
+      { id: 'print-hal-1-kaver', short: '1', label: 'Kaver Rapor', badgeClass: 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300' },
+      { id: 'print-hal-2-sekolah', short: '2', label: 'Identitas Sekolah', badgeClass: 'bg-cyan-50 hover:bg-cyan-100 text-cyan-950 border-cyan-300' },
+      { id: 'print-hal-3-siswa', short: '3', label: 'Biodata Siswa', badgeClass: 'bg-purple-50 hover:bg-purple-100 text-purple-950 border-purple-300' },
+      { id: 'print-hal-4-rapor', short: '4', label: 'Lembar Nilai', badgeClass: 'bg-blue-50 hover:bg-blue-100 text-blue-950 border-blue-300' }
+    ];
+    if (previewSampleHasPart2) {
+      list.push({ id: 'print-hal-5-nilai', short: '5', label: 'Lanjutan Nilai & Mulok', badgeClass: 'bg-sky-50 hover:bg-sky-100 text-sky-950 border-sky-300' });
+    }
+    list.push({
+      id: 'print-hal-5-ttd',
+      short: previewSampleHasPart2 ? '6' : '5',
+      label: 'Ekskul & Pengesahan',
+      badgeClass: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-emerald-300'
+    });
+    list.push({ id: 'print-hal-6-p5', short: 'P5', label: 'Rapor P5', badgeClass: 'bg-violet-50 hover:bg-violet-100 text-violet-950 border-violet-300' });
+    return list;
+  }, [printMode, previewSampleHasPart2]);
 
   const scrollToPrintSection = (elementId: string) => {
-    if (printMode !== 'keduanya') {
+    const el = document.getElementById(elementId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (printMode !== 'keduanya') {
       setPrintMode('keduanya');
       setTimeout(() => {
-        const el = document.getElementById(elementId);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 100);
-    } else {
-      const el = document.getElementById(elementId);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
   const scrollToNextSection = () => {
-    if (printMode !== 'keduanya') setPrintMode('keduanya');
     const scrollContainer = document.querySelector('main');
     if (!scrollContainer) return;
     const currentScroll = scrollContainer.scrollTop;
-    for (const id of printSectionIds) {
-      const el = document.getElementById(id);
+    for (const page of activeNavPages) {
+      const el = document.getElementById(page.id);
       if (el && el.offsetTop > currentScroll + 80) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
     }
-    // If at the end, scroll to bottom
     scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' });
   };
 
   const scrollToPrevSection = () => {
-    if (printMode !== 'keduanya') setPrintMode('keduanya');
     const scrollContainer = document.querySelector('main');
     if (!scrollContainer) return;
     const currentScroll = scrollContainer.scrollTop;
-    for (let i = printSectionIds.length - 1; i >= 0; i--) {
-      const id = printSectionIds[i];
-      const el = document.getElementById(id);
+    for (let i = activeNavPages.length - 1; i >= 0; i--) {
+      const el = document.getElementById(activeNavPages[i].id);
       if (el && el.offsetTop < currentScroll - 80) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
@@ -366,8 +583,8 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
             font-weight: ${printTextBold ? '700' : 'normal'};
           }
           table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-          th, td { border: 1px solid #000; padding: 5px 7px; font-size: 1em; }
-          th { background: #f2f2f2; }
+          th, td { border: 1px solid #000; padding: 5px 7px; font-size: 1em; background: #ffffff; }
+          th { background: #ffffff; }
           .center { text-align: center; }
           .print-page-break {
             page-break-after: always;
@@ -376,6 +593,7 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
           }
           @media print {
             body { padding: 0; margin: 0; }
+            .printable-area { zoom: ${printScale / 100}; }
             .no-print { display: none !important; }
           }
         </style>
@@ -441,22 +659,18 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     }
   };
 
-  // Wali Kelas data
+  // Wali Kelas data (terhubung langsung dari Profil Sekolah & Data Kelas)
   const waliKelasData = db.kelas.find((k) => k.namaKelas === selectedKelas);
-  const matchedTeacher = db.guru.find((g) => g.namaGuru === waliKelasData?.waliKelas) || db.guru[0];
   const waliKelasGuru = {
     namaGuru:
-      db.sekolah.waliKelas && db.sekolah.kelas === selectedKelas
-        ? db.sekolah.waliKelas
-        : matchedTeacher?.namaGuru || 'Agus Rama, S.Pd.Gr.',
-    nip:
-      db.sekolah.nipWaliKelas && db.sekolah.kelas === selectedKelas
-        ? db.sekolah.nipWaliKelas
-        : matchedTeacher?.nip || '19960816 202203 1 004'
+      db.sekolah.waliKelas ||
+      waliKelasData?.waliKelas ||
+      'Selpius Nabyal, S.Pd.Gr',
+    nip: db.sekolah.nipWaliKelas || '-'
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2">
       {/* Dynamic Print CSS for Accurate Paper Size, Orientation & Margins */}
       <style>{`
         @media print {
@@ -485,7 +699,7 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
             box-shadow: none !important;
             background: #ffffff !important;
           }
-          .print-avoid-break, .report-cover-page, table, tr, td, th, .signature-box, .catatan-box {
+          .print-avoid-break, .report-cover-page, tr, .signature-box, .catatan-box {
             page-break-inside: avoid !important;
             break-inside: avoid !important;
           }
@@ -500,111 +714,222 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
         }
       `}</style>
 
-      {/* 1. HEADER PUSAT CETAK: HANYA TOMBOL PRINT, PREVIEW, UKURAN KERTAS, DAN PDF */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 no-print">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-blue-600 text-white rounded-xl shadow-md">
-            <Printer size={26} />
-          </div>
-          <div>
-            <span className="text-[10px] font-black tracking-wider uppercase text-blue-600">
-              PUSAT CETAK RAPOR TERPADU SEMESTER 1 &amp; 2
+      {/* 1. BILAH ATAS SUPER RAMPING (DEFAULT TERSEMBUNYI AGAR KERTAS FULL) */}
+      {isTopControlsCollapsed ? (
+        <div className="bg-white/95 rounded-xl px-2.5 py-1 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-1.5 no-print">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10.5px] font-black">
+              <Printer size={11} />
+              <span>Cetak Rapor</span>
             </span>
-            <h2 className="text-lg sm:text-xl font-black text-slate-900">
+
+            {/* Pilihan Kertas & Orientasi Cepat */}
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 gap-0.5">
+              {(['F4', 'A4', 'Legal', 'Letter'] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setPaperSize(sz)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black cursor-pointer transition-colors ${
+                    paperSize === sz ? 'bg-amber-500 text-slate-950 shadow-2xs' : 'text-slate-600 hover:bg-white'
+                  }`}
+                  title={`Ukuran Kertas ${sz}`}
+                >
+                  {sz === 'Legal' ? 'LGL' : sz === 'Letter' ? 'LTR' : sz}
+                </button>
+              ))}
+              <div className="h-3 w-px bg-slate-300 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => setPaperOrientation('portrait')}
+                className={`w-5 h-5 rounded inline-flex items-center justify-center cursor-pointer ${
+                  paperOrientation === 'portrait' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-white'
+                }`}
+                title="Vertikal (Portrait)"
+              >
+                <span className="inline-block w-1.5 h-2.5 border-[1.5px] border-current rounded-[1px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaperOrientation('landscape')}
+                className={`w-5 h-5 rounded inline-flex items-center justify-center cursor-pointer ${
+                  paperOrientation === 'landscape' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-white'
+                }`}
+                title="Horizontal (Landscape)"
+              >
+                <span className="inline-block w-2.5 h-1.5 border-[1.5px] border-current rounded-[1px]" />
+              </button>
+            </div>
+
+            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+              Kls {selectedKelas} • {printSemesterScope === 'Gabungan' ? 'Sem 1&2' : printSemesterScope === 'Genap' ? 'Sem 2' : 'Sem 1'}
+            </span>
+
+            {printScope === 'single' && filteredStudents.length > 0 && (
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={handlePrevStudent}
+                  className="w-6 h-6 inline-flex items-center justify-center bg-slate-50 hover:bg-slate-100 text-slate-700 rounded border border-slate-300 cursor-pointer"
+                  title="Siswa Sebelumnya"
+                >
+                  <ChevronLeft size={12} />
+                </button>
+                <select
+                  value={currentStudent?.idSiswa}
+                  onChange={(e) => setPrintTargetStudentId(e.target.value)}
+                  className="max-w-[170px] sm:max-w-[230px] px-2 py-0.5 border border-blue-300 bg-blue-50/50 rounded text-[11px] font-bold text-slate-900 focus:outline-hidden cursor-pointer truncate"
+                >
+                  {filteredStudents.map((s) => (
+                    <option key={s.idSiswa} value={s.idSiswa}>
+                      {s.namaSiswa} ({s.nisn || '-'})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleNextStudent}
+                  className="w-6 h-6 inline-flex items-center justify-center bg-slate-50 hover:bg-slate-100 text-slate-700 rounded border border-slate-300 cursor-pointer"
+                  title="Siswa Berikutnya"
+                >
+                  <ChevronRight size={12} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleToggleMapelPilihan}
+              className={`inline-flex items-center gap-1 h-6 px-2 rounded-md border text-[10.5px] font-bold shadow-2xs cursor-pointer transition-colors ${
+                printShowMapelPilihan
+                  ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+              }`}
+              title={printShowMapelPilihan ? 'Sembunyikan Mata Pelajaran Pilihan pada Rapor' : 'Tampilkan Mata Pelajaran Pilihan pada Rapor'}
+            >
+              {printShowMapelPilihan ? <Eye size={11} /> : <EyeOff size={11} />}
+              <span>{printShowMapelPilihan ? 'Sembunyikan Mapel Pilihan' : 'Tampilkan Mapel Pilihan'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPrintShowEkskul(!printShowEkskul)}
+              className={`inline-flex items-center gap-1 h-6 px-2 rounded-md border text-[10.5px] font-bold shadow-2xs cursor-pointer transition-colors ${
+                printShowEkskul
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+              }`}
+              title={printShowEkskul ? 'Sembunyikan tabel Ekstrakurikuler pada Rapor' : 'Tampilkan tabel Ekstrakurikuler pada Rapor'}
+            >
+              {printShowEkskul ? <Eye size={11} /> : <EyeOff size={11} />}
+              <span>{printShowEkskul ? 'Sembunyikan Ekskul' : 'Tampilkan Ekskul'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPreviewMode(true);
+                openReportPreview(currentStudent?.idSiswa);
+              }}
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-bold shadow-2xs cursor-pointer"
+              title="Preview Rapor Layar Penuh"
+              aria-label="Preview Rapor"
+            >
+              <Eye size={11} className="text-amber-300" />
+              <span>Preview</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintAllPages}
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-black shadow-2xs cursor-pointer"
+              title="Cetak Semua Halaman Rapor"
+            >
+              <Printer size={11} className="text-amber-300" />
+              <span>Cetak</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdfHtml}
+              className="w-6 h-6 inline-flex items-center justify-center rounded-md bg-slate-800 hover:bg-slate-900 text-white cursor-pointer"
+              title="Unduh PDF/HTML"
+            >
+              <Download size={11} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsTopControlsCollapsed(false)}
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 text-[10.5px] font-bold cursor-pointer"
+              title="Tampilkan tombol Filter, Huruf, Kertas & Pengaturan Lengkap"
+            >
+              <SlidersHorizontal size={11} />
+              <span>Menu Atas</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+      {/* 1. HEADER PUSAT CETAK RAMPING */}
+      <div className="bg-white rounded-xl px-3.5 py-2 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5 no-print">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="p-2 bg-blue-600 text-white rounded-lg shadow-xs shrink-0">
+            <Printer size={18} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-black text-slate-900 truncate">
               Cetak Rapor Semester 1 &amp; Semester 2
             </h2>
-            <p className="text-xs text-slate-500">
-              {db.sekolah.namaSekolah} • TP {db.sekolah.tahunPelajaran} • Mode:{' '}
+            <p className="text-[11px] text-slate-500 truncate">
+              {db.sekolah.namaSekolah} •{' '}
               <strong className="text-slate-700">
                 {printSemesterScope === 'Gabungan'
-                  ? 'Gabungan Sem 1 & Sem 2'
+                  ? 'Sem 1 & 2'
                   : printSemesterScope === 'Genap'
-                  ? 'Semester 2 (Genap + Keputusan)'
-                  : 'Semester 1 (Ganjil)'}
+                  ? 'Semester 2'
+                  : 'Semester 1'}
               </strong>{' '}
-              • Kertas:{' '}
-              <strong className="text-slate-700">
-                {paperSize} ({paperOrientation === 'portrait' ? 'Vertikal / Portrait' : 'Horizontal / Landscape'})
-              </strong>{' '}
-              • Huruf: <strong className="text-slate-700">{printFontFamily} {printFontSize}</strong>
+              • {paperSize} ({paperOrientation === 'portrait' ? 'V' : 'H'}) • Lebar{' '}
+              <strong className="text-cyan-700">{paperWidthPercent}%</strong> • Skala{' '}
+              <strong className="text-slate-700">{printScale}%</strong> • {printFontSize}
             </p>
           </div>
         </div>
 
-        {/* 4 TOMBOL UTAMA: PRINT, PREVIEW, BENTUK & UKURAN KERTAS, HURUF, DAN PDF */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* 1. TOMBOL UKURAN KERTAS (F4 / A4 / Legal / Letter) + BENTUK VERTIKAL / HORIZONTAL */}
-          <div className="inline-flex flex-wrap items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 gap-1">
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-1.5 flex items-center gap-1">
-              <FileText size={13} /> Kertas:
-            </span>
-            <button
-              type="button"
-              onClick={() => setPaperSize('F4')}
-              title="Kertas F4 / Folio (21.5 x 33 cm) - Standar Resmi Rapor Indonesia"
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                paperSize === 'F4'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              F4
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaperSize('A4')}
-              title="Kertas A4 (21.0 x 29.7 cm) - Ukuran Kertas Internasional"
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                paperSize === 'A4'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              A4
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaperSize('Legal')}
-              title="Kertas Legal (21.6 x 35.6 cm)"
-              className={`px-2 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                paperSize === 'Legal'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              LEGAL
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaperSize('Letter')}
-              title="Kertas Letter / Kuarto (21.6 x 27.9 cm)"
-              className={`px-2 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                paperSize === 'Letter'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              LETTER
-            </button>
+        {/* TOMBOL AKSI RAMPING */}
+        <div className="flex flex-wrap items-center gap-1 ml-auto">
+          <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 gap-0.5">
+            {(['F4', 'A4', 'Legal', 'Letter'] as const).map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setPaperSize(sz)}
+                title={`Ukuran Kertas ${sz}`}
+                className={`px-1.5 py-0.5 rounded text-[10.5px] font-black transition-all cursor-pointer ${
+                  paperSize === sz
+                    ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                {sz === 'Legal' ? 'LGL' : sz === 'Letter' ? 'LTR' : sz}
+              </button>
+            ))}
 
-            <div className="h-5 w-px bg-slate-300 dark:bg-slate-600 mx-0.5" />
+            <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-600 mx-0.5" />
 
-            {/* Bentuk Kertas: Vertikal / Horizontal */}
             <button
               type="button"
               onClick={() => {
                 setPaperOrientation('portrait');
                 showSaveNotification('Bentuk kertas diatur ke Vertikal (Portrait)');
               }}
-              title="Atur kertas posisi Vertikal / Tegak (Portrait)"
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1 ${
+              title="Vertikal (Portrait)"
+              aria-label="Vertikal"
+              className={`w-6 h-6 rounded transition-all cursor-pointer inline-flex items-center justify-center ${
                 paperOrientation === 'portrait'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-white'
               }`}
             >
-              <span className="inline-block w-2.5 h-3.5 border-2 border-current rounded-[2px]" />
-              <span>Vertikal</span>
+              <span className="inline-block w-2 h-3 border-2 border-current rounded-[2px]" />
             </button>
             <button
               type="button"
@@ -612,283 +937,276 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                 setPaperOrientation('landscape');
                 showSaveNotification('Bentuk kertas diatur ke Horizontal (Landscape)');
               }}
-              title="Atur kertas posisi Horizontal / Mendatar (Landscape)"
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1 ${
+              title="Horizontal (Landscape)"
+              aria-label="Horizontal"
+              className={`w-6 h-6 rounded transition-all cursor-pointer inline-flex items-center justify-center ${
                 paperOrientation === 'landscape'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-white'
               }`}
             >
-              <span className="inline-block w-3.5 h-2.5 border-2 border-current rounded-[2px]" />
-              <span>Horizontal</span>
+              <span className="inline-block w-3 h-2 border-2 border-current rounded-[2px]" />
             </button>
           </div>
 
-          {/* Kontrol Cepat Perbesar/Perkecil Huruf langsung di Header */}
-          <div className="inline-flex items-center bg-blue-50 dark:bg-slate-800 p-1 rounded-xl border border-blue-200 dark:border-slate-700 gap-1">
-            <span className="text-[11px] font-bold text-blue-800 dark:text-blue-300 px-1.5">
-              Huruf:
-            </span>
-            <button
-              type="button"
-              onClick={() => adjustFontSize('down')}
-              className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 text-xs font-black border border-slate-200 cursor-pointer"
-              title="Perkecil huruf"
-            >
-              Aˇ
-            </button>
-            <span className="px-1.5 text-xs font-black text-blue-900 dark:text-blue-200">
-              {printFontSize}
-            </span>
-            <button
-              type="button"
-              onClick={() => adjustFontSize('up')}
-              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-black cursor-pointer shadow-2xs"
-              title="Perbesar huruf rapor (sampai 24pt)"
-            >
-              A^ Besar
-            </button>
-          </div>
-
-          {/* TOMBOL HUBUNGKAN TP KE RAPOR */}
           <button
             type="button"
             onClick={() => {
               const count = syncAllScoresWithTPDescriptions(currentSemester);
               showSaveNotification(`Berhasil memperbarui ${count} data deskripsi dari TP ke rapor cetak!`);
             }}
-            title="Hubungkan & perbarui rumusan deskripsi seluruh rapor dari database TP mata pelajaran"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-all cursor-pointer"
+            title="Hubungkan TP ke Rapor"
+            aria-label="Hubungkan TP ke Rapor"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-2xs transition-all cursor-pointer"
           >
-            <CheckCircle2 size={15} />
-            <span>⚡ HUBUNGKAN TP KE RAPOR</span>
+            <Zap size={13} />
           </button>
 
-          {/* 2. TOMBOL PREVIEW (PRATINJAU RAPOR POPUP & LEMBAR) */}
           <button
             type="button"
             onClick={() => {
               setIsPreviewMode(true);
               openReportPreview(currentStudent?.idSiswa);
             }}
-            title="Buka Pratinjau Rapor Layar Penuh (Pop-up Interaktif)"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md transition-all cursor-pointer ring-2 ring-purple-300 hover:scale-102"
+            title="Preview Rapor Layar Penuh"
+            aria-label="Preview Rapor"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition-all cursor-pointer"
           >
-            <Eye size={15} className="text-amber-300" />
-            <span>👁️ PREVIEW RAPOR</span>
+            <Eye size={13} className="text-amber-300" />
           </button>
 
           <button
             type="button"
             onClick={() => setIsPreviewMode((prev) => !prev)}
-            title="Alihkan Tampilan Lembar Kertas di Halaman Ini"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+            title={isPreviewMode ? 'Sembunyikan Lembar Kertas' : 'Tampilkan Lembar Kertas'}
+            aria-label="Alihkan Lembar Aktif"
+            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer border ${
               isPreviewMode
                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-                : 'bg-amber-500 text-slate-950 border-amber-500 font-black animate-pulse'
+                : 'bg-amber-500 text-slate-950 border-amber-500 animate-pulse'
             }`}
           >
-            <span>{isPreviewMode ? '📄 Lembar Aktif' : '⚡ Tampilkan Lembar'}</span>
+            <FileText size={13} />
           </button>
 
-          {/* 3. TOMBOL UNDUH / SIMPAN PDF */}
           <button
             type="button"
             onClick={handleExportPdfHtml}
-            title="Unduh / Simpan dokumen rapor ini sebagai file cetak PDF/HTML"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white shadow-sm transition-all cursor-pointer"
+            title="Unduh / Simpan dokumen rapor PDF/HTML"
+            aria-label="Unduh PDF"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-900 text-white shadow-2xs transition-all cursor-pointer"
           >
-            <Download size={15} />
-            <span>UNDUH / PDF</span>
+            <Download size={13} />
           </button>
 
-          {/* 4. TOMBOL PRINT (CETAK OTOMATIS SEMUA HALAMAN) */}
           <button
             type="button"
             onClick={handlePrintAllPages}
-            title="Cetak otomatis semua halaman buku rapor: Kaver, Satuan Pendidikan, Identitas Siswa, Lembar Nilai & Keputusan"
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white shadow-md transition-all cursor-pointer hover:scale-102 ring-2 ring-emerald-300"
+            title="Cetak Semua Halaman Rapor"
+            aria-label="Cetak Semua Halaman"
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black shadow-2xs transition-all cursor-pointer"
           >
-            <Printer size={16} className="text-amber-300" />
-            <span>🖨️ CETAK OTOMATIS SEMUA HALAMAN</span>
+            <Printer size={13} className="text-amber-300" />
+            <span>Cetak</span>
           </button>
 
           <button
             type="button"
             onClick={handlePrintCurrentMode}
-            title="Cetak hanya lembar yang dipilih pada filter"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-all cursor-pointer"
+            title="Cetak Hanya Lembar Mode Ini"
+            aria-label="Cetak Mode Ini"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-all cursor-pointer"
           >
-            <span>📄 Cetak Mode Ini</span>
+            <FileCheck2 size={13} />
           </button>
 
           <button
             type="button"
-            onClick={openClearDataModal}
-            title="Bersihkan seluruh data menu ini atau bersihkan semua data di semua menu"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-all cursor-pointer"
+            onClick={() => openClearDataModal()}
+            title="Bersihkan Data 1 Mata Pelajaran / Menu / Semua"
+            aria-label="Bersihkan Data"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-2xs transition-all cursor-pointer"
           >
-            <span>🗑️ Bersihkan Data Semua</span>
+            <Trash2 size={13} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMapelPilihan}
+            title={printShowMapelPilihan ? 'Sembunyikan Mata Pelajaran Pilihan pada Rapor' : 'Tampilkan Mata Pelajaran Pilihan pada Rapor'}
+            className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[10.5px] font-bold transition-all cursor-pointer ${
+              printShowMapelPilihan
+                ? 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+            }`}
+          >
+            {printShowMapelPilihan ? <Eye size={12} /> : <EyeOff size={12} />}
+            <span>{printShowMapelPilihan ? 'Sembunyikan Mapel Pilihan' : 'Tampilkan Mapel Pilihan'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPrintShowEkskul(!printShowEkskul)}
+            title={printShowEkskul ? 'Sembunyikan tabel Ekstrakurikuler pada Rapor' : 'Tampilkan tabel Ekstrakurikuler pada Rapor'}
+            className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[10.5px] font-bold transition-all cursor-pointer ${
+              printShowEkskul
+                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+            }`}
+          >
+            {printShowEkskul ? <Eye size={12} /> : <EyeOff size={12} />}
+            <span>{printShowEkskul ? 'Sembunyikan Ekskul' : 'Tampilkan Ekskul'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsTopControlsCollapsed(true)}
+            title="Sembunyikan / Rampingkan tombol atas agar kertas rapor lebih penuh"
+            aria-label="Sembunyikan tombol atas"
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[10.5px] font-bold transition-all cursor-pointer"
+          >
+            <EyeOff size={12} />
+            <span>Rampingkan</span>
           </button>
         </div>
       </div>
 
       {/* PENGATURAN BENTUK HURUF & UKURAN HURUF CETAK RAPOR */}
-      <PrintTypographyControl className="mb-4" />
+      <PrintTypographyControl className="mb-1" />
 
-      {/* 2. PANEL FILTER LENGKAP CETAK RAPOR & PEMISAHAN RAPOR */}
+      {/* 2. PANEL FILTER RAMPING CETAK RAPOR */}
       {filterPanelMode === 'hidden' ? (
-        <div className="bg-white rounded-2xl p-3 border border-dashed border-slate-300 shadow-xs flex flex-wrap items-center justify-between gap-2.5 no-print">
-          <div className="flex items-center gap-2 text-xs flex-wrap">
-            <span className="font-bold text-slate-800">Filter Cetak:</span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
-              Kelas {selectedKelas}
+        <div className="bg-white rounded-xl px-3 py-1.5 border border-dashed border-slate-300 shadow-xs flex flex-wrap items-center justify-between gap-2 no-print">
+          <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+            <span className="font-bold text-slate-800">Filter:</span>
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+              Kls {selectedKelas}
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
-              {printSemesterScope === 'Gabungan' ? 'Sem 1 & Sem 2' : `Semester ${currentSemester}`}
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
+              {printSemesterScope === 'Gabungan' ? 'Sem 1 & 2' : `Sem ${currentSemester}`}
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200">
               {printMode === 'keduanya' ? 'Lengkap' : printMode}
             </span>
-            <span className="text-slate-600 font-semibold truncate max-w-[220px]">
+            <span className="text-slate-700 font-semibold truncate max-w-[200px]">
               • {currentStudent?.namaSiswa || 'Semua Siswa'}
-            </span>
-            <span className="text-slate-400 text-[11px] hidden md:inline">
-              (Panel filter disembunyikan)
             </span>
           </div>
 
-          <div className="ml-auto flex items-center justify-end gap-1.5">
+          <div className="ml-auto flex items-center justify-end gap-1">
             <button
               type="button"
               onClick={() => setFilterPanelMode('compact')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-all shadow-xs cursor-pointer hover:scale-102"
-              title="Tampilkan filter cetak dalam mode ramping"
+              className="w-6 h-6 inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-all shadow-2xs cursor-pointer"
+              title="Tampilkan Filter & Siswa"
+              aria-label="Tampilkan Filter"
             >
               <Eye size={13} />
-              <span>Tampilkan Filter & Siswa</span>
             </button>
             <button
               type="button"
               onClick={() => setFilterPanelMode('full')}
-              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 cursor-pointer"
-              title="Buka penuh"
+              className="w-6 h-6 inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md border border-slate-300 cursor-pointer"
+              title="Buka Penuh"
+              aria-label="Buka Penuh"
             >
-              <Maximize2 size={13} />
+              <Maximize2 size={12} />
             </button>
           </div>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-4 no-print">
-          {/* Header Panel Filter: Judul di Kiri, Kontrol Ramping/Hilang di Kanan */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black text-slate-800 uppercase tracking-wide">
-                Filter & Pilihan Siswa Cetak Rapor
+        <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs space-y-2 no-print">
+          {/* Header Panel Filter Ramping */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-black text-slate-800 uppercase tracking-wide">
+                Filter &amp; Pilihan Siswa
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
-                {filteredStudents.length} Siswa Terdaftar
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                {filteredStudents.length} Siswa
               </span>
-              {filterPanelMode === 'compact' && (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                  Mode Ramping
-                </span>
-              )}
+              <StudentFilterSelect compact />
             </div>
 
-            {/* Kontrol Tersusun Rapi di Samping Kanan */}
-            <div className="ml-auto flex items-center justify-end gap-1.5">
-              <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-300 shadow-2xs">
-                {filterPanelMode === 'compact' ? (
-                  <button
-                    type="button"
-                    onClick={() => setFilterPanelMode('full')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                    title="Perluas panel filter (tampilkan semua daftar nama siswa)"
-                  >
-                    <Maximize2 size={12} />
-                    <span className="hidden sm:inline">Perluas</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setFilterPanelMode('compact')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
-                    title="Rampingkan panel filter untuk menghemat ruang"
-                  >
-                    <Minimize2 size={12} />
-                    <span className="hidden sm:inline">Rampingkan</span>
-                  </button>
-                )}
+            <div className="ml-auto inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-300 gap-0.5">
+              {filterPanelMode === 'compact' ? (
                 <button
                   type="button"
-                  onClick={() => setFilterPanelMode('hidden')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                  title="Sembunyikan panel filter"
+                  onClick={() => setFilterPanelMode('full')}
+                  className="w-6 h-6 inline-flex items-center justify-center rounded text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                  title="Perluas panel filter"
+                  aria-label="Perluas"
                 >
-                  <EyeOff size={12} />
-                  <span className="hidden sm:inline">Hilangkan</span>
+                  <Maximize2 size={12} />
                 </button>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setFilterPanelMode('compact')}
+                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                  title="Rampingkan panel filter"
+                  aria-label="Rampingkan"
+                >
+                  <Minimize2 size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFilterPanelMode('hidden')}
+                className="w-6 h-6 inline-flex items-center justify-center rounded text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                title="Sembunyikan panel filter"
+                aria-label="Hilangkan"
+              >
+                <EyeOff size={12} />
+              </button>
             </div>
           </div>
 
-          {/* ROW 1: FILTER KELAS, SEMESTER, DAN JENIS RAPOR */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-4 border-b border-slate-100">
-          {/* Filter Kelas */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <School size={14} className="text-blue-600" />
-              1. Filter Kelas Satuan Pendidikan:
-            </label>
-            <select
-              value={selectedKelas}
-              onChange={(e) => setSelectedKelas(e.target.value as ClassLevel)}
-              className="w-full px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-hidden cursor-pointer"
-            >
-              <optgroup label="── SD / MI (Kelas 1 - 6) ──">
-                <option value="I">Kelas I (Fase A - SD)</option>
-                <option value="II">Kelas II (Fase A - SD)</option>
-                <option value="III">Kelas III (Fase B - SD)</option>
-                <option value="IV">Kelas IV (Fase B - SD)</option>
-                <option value="V">Kelas V (Fase C - SD)</option>
-                <option value="VI">Kelas VI (Fase C - SD)</option>
-              </optgroup>
-              <optgroup label="── SMP / MTs (Kelas 7 - 9) ──">
-                <option value="VII">Kelas VII (Fase D - SMP)</option>
-                <option value="VIII">Kelas VIII (Fase D - SMP)</option>
-                <option value="IX">Kelas IX (Fase D - SMP)</option>
-              </optgroup>
-              <optgroup label="── SMA / MA & SMK (Kelas 10 - 12/13) ──">
-                <option value="X">Kelas X (Fase E - SMA/SMK)</option>
-                <option value="XI">Kelas XI (Fase F - SMA/SMK)</option>
-                <option value="XII">Kelas XII (Fase F - SMA/SMK)</option>
-                <option value="XIII">Kelas XIII (Fase F - SMK 4 Tahun)</option>
-              </optgroup>
-            </select>
-          </div>
+          {/* ROW 1: FILTER KELAS, SEMESTER, DAN JENIS RAPOR (RAMPING 1 BARIS) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 pb-2 border-b border-slate-100">
+            <div className="lg:col-span-3">
+              <select
+                value={selectedKelas}
+                onChange={(e) => setSelectedKelas(e.target.value as ClassLevel)}
+                className="w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-hidden cursor-pointer"
+                title="Filter Kelas Satuan Pendidikan"
+              >
+                <optgroup label="── SD / MI (Kelas 1 - 6) ──">
+                  <option value="I">Kelas I (Fase A - SD)</option>
+                  <option value="II">Kelas II (Fase A - SD)</option>
+                  <option value="III">Kelas III (Fase B - SD)</option>
+                  <option value="IV">Kelas IV (Fase B - SD)</option>
+                  <option value="V">Kelas V (Fase C - SD)</option>
+                  <option value="VI">Kelas VI (Fase C - SD)</option>
+                </optgroup>
+                <optgroup label="── SMP / MTs (Kelas 7 - 9) ──">
+                  <option value="VII">Kelas VII (Fase D - SMP)</option>
+                  <option value="VIII">Kelas VIII (Fase D - SMP)</option>
+                  <option value="IX">Kelas IX (Fase D - SMP)</option>
+                </optgroup>
+                <optgroup label="── SMA / MA & SMK (Kelas 10 - 12/13) ──">
+                  <option value="X">Kelas X (Fase E - SMA/SMK)</option>
+                  <option value="XI">Kelas XI (Fase F - SMA/SMK)</option>
+                  <option value="XII">Kelas XII (Fase F - SMA/SMK)</option>
+                  <option value="XIII">Kelas XIII (Fase F - SMK 4 Tahun)</option>
+                </optgroup>
+              </select>
+            </div>
 
-          {/* Filter Semester (Terpadu Semester 1, Semester 2, & Gabungan Sem 1 & 2) */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <Calendar size={14} className="text-emerald-600" />
-              2. Pilih Semester Cetak Rapor:
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="lg:col-span-4 grid grid-cols-3 gap-1">
               <button
                 type="button"
                 onClick={() => {
                   setPrintSemesterScope('Ganjil');
                   setSelectedSemester('Ganjil');
                 }}
-                className={`flex flex-col items-center justify-center p-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-black transition-all border cursor-pointer truncate ${
                   printSemesterScope === 'Ganjil'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-2 ring-blue-300'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                <span>SEMESTER 1</span>
-                <span className="text-[9px] font-medium opacity-90">(Ganjil)</span>
+                Sem 1 (Ganjil)
               </button>
               <button
                 type="button"
@@ -896,348 +1214,280 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                   setPrintSemesterScope('Genap');
                   setSelectedSemester('Genap');
                 }}
-                className={`flex flex-col items-center justify-center p-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-black transition-all border cursor-pointer truncate ${
                   printSemesterScope === 'Genap'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-2 ring-emerald-300'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                <span>SEMESTER 2</span>
-                <span className="text-[9px] font-medium opacity-90">(+ Keputusan)</span>
+                Sem 2 (+Naik)
               </button>
               <button
                 type="button"
                 onClick={() => setPrintSemesterScope('Gabungan')}
-                className={`flex flex-col items-center justify-center p-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-black transition-all border cursor-pointer truncate ${
                   printSemesterScope === 'Gabungan'
-                    ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs ring-2 ring-indigo-300'
+                    ? 'bg-indigo-700 text-white border-indigo-700 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                <span>SEM 1 &amp; 2</span>
-                <span className="text-[9px] font-medium opacity-90">(Satukan)</span>
+                Sem 1 &amp; 2
               </button>
             </div>
-          </div>
 
-          {/* Filter Jenis Cetakan Rapor */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <Layers size={14} className="text-purple-600" />
-              3. Filter Jenis Cetakan Buku Rapor:
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+            <div className="lg:col-span-5 grid grid-cols-3 sm:grid-cols-6 gap-1">
               <button
                 type="button"
                 onClick={() => setPrintMode('kaver')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'kaver'
-                    ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                📘 Kaver
+                Kaver
               </button>
               <button
                 type="button"
                 onClick={() => setPrintMode('identitas')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'identitas'
-                    ? 'bg-cyan-700 text-white border-cyan-700 shadow-xs'
+                    ? 'bg-cyan-700 text-white border-cyan-700 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                👤 Identitas
+                Identitas
               </button>
               <button
                 type="button"
                 onClick={() => setPrintMode('akademik')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'akademik'
-                    ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
+                    ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                📄 Rapor
+                Rapor
               </button>
               <button
                 type="button"
                 onClick={() => setPrintMode('pts')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'pts'
-                    ? 'bg-amber-700 text-white border-amber-700 shadow-xs ring-2 ring-amber-400'
+                    ? 'bg-amber-700 text-white border-amber-700 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                🎯 Rapor PTS
+                PTS
               </button>
               <button
                 type="button"
                 onClick={() => setPrintMode('p5')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'p5'
-                    ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+                    ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                🌟 Rapor P5
+                P5
               </button>
               <button
                 type="button"
                 onClick={() => setPrintMode('keduanya')}
-                className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all text-center border cursor-pointer ${
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all text-center border cursor-pointer ${
                   printMode === 'keduanya'
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                📑 Lengkap
+                Lengkap
               </button>
             </div>
           </div>
-        </div>
 
-        {/* ROW 2: PEMISAHAN CETAK MASING-MASING (INDIVIDU) vs BATCH PRINTING (KOLEKTIF) */}
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Tab Mode Pemisahan Cetak */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-700 mr-1">Metode Cetak:</span>
-              <button
-                type="button"
-                onClick={() => setPrintScope('single')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer border ${
-                  printScope === 'single'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-2 ring-blue-300'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <Users size={14} />
-                <span>CETAK 1 SISWA (MASING-MASING)</span>
-              </button>
+          {/* ROW 2: METODE CETAK, PILIH SISWA & PENCARIAN TERPADU */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPrintScope('single')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-black transition-all cursor-pointer ${
+                    printScope === 'single'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <Users size={12} />
+                  <span>1 Siswa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintScope('batch')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-black transition-all cursor-pointer ${
+                    printScope === 'batch'
+                      ? 'bg-purple-700 text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <CheckSquare size={12} />
+                  <span>Batch ({studentsToPrint.length})</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setPrintScope('batch')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer border ${
-                  printScope === 'batch'
-                    ? 'bg-purple-700 text-white border-purple-700 shadow-xs ring-2 ring-purple-300'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <CheckSquare size={14} />
-                <span>CETAK BANYAK SISWA (BATCH / KOLEKTIF)</span>
-              </button>
-            </div>
-
-            {/* Pencarian Nama Siswa */}
-            <div className="relative min-w-[240px]">
-              <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                value={searchStudent}
-                onChange={(e) => setSearchStudent(e.target.value)}
-                placeholder="Cari nama atau NISN siswa..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-              />
-            </div>
-          </div>
-
-          {/* SUB-PANEL: JIKA MODE SINGLE (MASING-MASING) */}
-          {printScope === 'single' && (
-            <div className="p-3.5 bg-blue-50/70 rounded-xl border border-blue-200 space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+              {printScope === 'single' && (
+                <div className="flex items-center gap-1 flex-1 min-w-[220px] max-w-md">
                   <button
                     type="button"
                     onClick={handlePrevStudent}
-                    className="p-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                    className="w-7 h-7 inline-flex items-center justify-center bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 transition-colors cursor-pointer shrink-0"
                     title="Siswa Sebelumnya"
                   >
-                    <ChevronLeft size={16} />
+                    <ChevronLeft size={14} />
                   </button>
-
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-blue-950">Pilih Siswa:</span>
-                    <select
-                      value={currentStudent?.idSiswa}
-                      onChange={(e) => setPrintTargetStudentId(e.target.value)}
-                      className="px-3 py-1.5 border border-blue-300 bg-white rounded-xl font-bold text-slate-900 focus:outline-hidden cursor-pointer"
-                    >
-                      {filteredStudents.map((s) => (
-                        <option key={s.idSiswa} value={s.idSiswa}>
-                          {s.namaSiswa} ({s.nisn || '-'}) • {s.jenisKelamin === 'L' ? 'L' : 'P'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
+                  <select
+                    value={currentStudent?.idSiswa}
+                    onChange={(e) => setPrintTargetStudentId(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-1 border border-blue-300 bg-blue-50/40 rounded-lg text-xs font-bold text-slate-900 focus:outline-hidden cursor-pointer truncate"
+                  >
+                    {filteredStudents.map((s) => (
+                      <option key={s.idSiswa} value={s.idSiswa}>
+                        {s.namaSiswa} ({s.nisn || '-'}) • {s.jenisKelamin === 'L' ? 'L' : 'P'}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     onClick={handleNextStudent}
-                    className="p-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                    className="w-7 h-7 inline-flex items-center justify-center bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 transition-colors cursor-pointer shrink-0"
                     title="Siswa Berikutnya"
                   >
-                    <ChevronRight size={16} />
+                    <ChevronRight size={14} />
                   </button>
                 </div>
+              )}
 
-                <div className="text-slate-600 font-medium">
-                  Mencetak rapor individu untuk:{' '}
-                  <strong className="text-blue-900">{currentStudent?.namaSiswa || '-'}</strong>
+              <div className="flex items-center gap-1.5 ml-auto">
+                <div className="relative w-44 sm:w-52">
+                  <Search size={12} className="absolute left-2.5 top-2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchStudent}
+                    onChange={(e) => setSearchStudent(e.target.value)}
+                    placeholder="Cari nama/NISN..."
+                    className="w-full pl-7 pr-2.5 py-1 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                  />
                 </div>
-              </div>
-
-              {/* QUICK CLICK SELECTOR: PILIH SISWA MASING-MASING DENGAN 1 KLIK */}
-              <div className="pt-2 border-t border-blue-200/80">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[11px] font-bold text-blue-900 block">
-                    Daftar Siswa (Klik nama siswa untuk langsung memuat rapor masing-masing):
-                  </span>
-                  {filterPanelMode === 'compact' && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllStudentChips(!showAllStudentChips)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-white px-2 py-0.5 rounded border border-blue-300 cursor-pointer shadow-2xs"
-                    >
-                      {showAllStudentChips ? (
-                        <>
-                          <ChevronUp size={12} /> Sembunyikan Chip
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown size={12} /> Buka {filteredStudents.length} Chip
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                {(filterPanelMode === 'full' || showAllStudentChips) && (
-                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1.5 bg-white/80 rounded-lg border border-blue-200">
-                    {filteredStudents.map((s) => {
-                      const isSelected = currentStudent?.idSiswa === s.idSiswa;
-                      return (
-                        <button
-                          key={s.idSiswa}
-                          type="button"
-                          onClick={() => setPrintTargetStudentId(s.idSiswa)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
-                            isSelected
-                              ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-300'
-                              : 'bg-white hover:bg-blue-50 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          <span>{s.namaSiswa}</span>
-                          <span
-                            className={`ml-1 text-[9px] px-1 rounded ${
-                              s.jenisKelamin === 'L'
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-pink-100 text-pink-800'
-                            }`}
-                          >
-                            {s.jenisKelamin}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                {printScope === 'single' && filterPanelMode === 'compact' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllStudentChips(!showAllStudentChips)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50 bg-white px-2 py-1 rounded-lg border border-blue-300 cursor-pointer shrink-0"
+                  >
+                    {showAllStudentChips ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    <span>Chip ({filteredStudents.length})</span>
+                  </button>
                 )}
               </div>
             </div>
-          )}
 
-          {/* SUB-PANEL: JIKA MODE BATCH (BANYAK SISWA SEKELAS) */}
-          {printScope === 'batch' && (
-            <div className="p-4 bg-purple-50/60 rounded-xl border border-purple-200 space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-bold text-purple-950">Pilih Siswa yang Dicetak:</span>
-                  <button
-                    type="button"
-                    onClick={handleSelectAll}
-                    className="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-800 rounded-lg border border-purple-300 font-bold text-[11px] transition-colors cursor-pointer"
-                  >
-                    Pilih Semua ({filteredStudents.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeselectAll}
-                    className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 font-bold text-[11px] transition-colors cursor-pointer"
-                  >
-                    Batal Semua
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectGender('L')}
-                    className="px-2.5 py-1 bg-white hover:bg-blue-100 text-blue-800 rounded-lg border border-blue-300 font-bold text-[11px] transition-colors cursor-pointer"
-                  >
-                    Hanya Laki-laki
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectGender('P')}
-                    className="px-2.5 py-1 bg-white hover:bg-pink-100 text-pink-800 rounded-lg border border-pink-300 font-bold text-[11px] transition-colors cursor-pointer"
-                  >
-                    Hanya Perempuan
-                  </button>
-                </div>
-
-                <div className="px-3 py-1 rounded-full bg-purple-700 text-white font-extrabold text-[11px]">
-                  ✓ {studentsToPrint.length} Siswa Terpilih untuk Dicetak Serentak
-                </div>
-              </div>
-
-              {/* Checklist Siswa Batch Grid */}
-              <div className="max-h-48 overflow-y-auto bg-white p-2.5 rounded-xl border border-purple-200 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {printScope === 'single' && (filterPanelMode === 'full' || showAllStudentChips) && (
+              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1.5 bg-blue-50/50 rounded-lg border border-blue-200">
                 {filteredStudents.map((s) => {
-                  const isChecked = selectedStudentIds.includes(s.idSiswa);
+                  const isSelected = currentStudent?.idSiswa === s.idSiswa;
                   return (
-                    <label
+                    <button
                       key={s.idSiswa}
-                      className={`flex items-center gap-2 p-2 rounded-lg border transition-all cursor-pointer select-none text-[11px] ${
-                        isChecked
-                          ? 'bg-purple-50/70 border-purple-300 text-purple-950 font-bold'
-                          : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      type="button"
+                      onClick={() => setPrintTargetStudentId(s.idSiswa)}
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer border ${
+                        isSelected
+                          ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
+                          : 'bg-white hover:bg-blue-50 text-slate-700 border-slate-200'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleStudentSelection(s.idSiswa)}
-                        className="rounded text-purple-600 focus:ring-purple-500 cursor-pointer"
-                      />
-                      <span className="truncate flex-1">
-                        {s.namaSiswa}{' '}
-                        <span className="text-[10px] font-normal text-slate-400 font-mono">
-                          ({s.nisn || '-'})
-                        </span>
-                      </span>
-                      <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded font-black ${
-                          s.jenisKelamin === 'L'
-                            ? 'bg-blue-100 text-blue-700'
-                            : 'bg-pink-100 text-pink-700'
-                        }`}
-                      >
-                        {s.jenisKelamin}
-                      </span>
-                    </label>
+                      <span>{s.namaSiswa}</span>
+                    </button>
                   );
                 })}
               </div>
+            )}
 
-              <div className="text-[11px] text-purple-900 bg-purple-100/70 p-2.5 rounded-lg border border-purple-200 font-medium">
-                💡 <strong>Fitur Batch Printing:</strong> Semua siswa yang dicentang di atas akan
-                digabungkan ke dalam satu dokumen pencetakan dengan pemisah halaman otomatis (
-                <em>page-break</em>). Tekan tombol <strong>PRINT / CETAK SEKARANG</strong> untuk
-                mencetak seluruh rapor siswa terpilih sekaligus!
+            {printScope === 'batch' && (
+              <div className="p-2.5 bg-purple-50/60 rounded-lg border border-purple-200 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleSelectAll}
+                      className="px-2 py-0.5 bg-white hover:bg-purple-100 text-purple-800 rounded border border-purple-300 font-bold text-[10.5px] cursor-pointer"
+                    >
+                      Semua ({filteredStudents.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeselectAll}
+                      className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 rounded border border-slate-300 font-bold text-[10.5px] cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectGender('L')}
+                      className="px-2 py-0.5 bg-white hover:bg-blue-100 text-blue-800 rounded border border-blue-300 font-bold text-[10.5px] cursor-pointer"
+                    >
+                      Laki-laki
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectGender('P')}
+                      className="px-2 py-0.5 bg-white hover:bg-pink-100 text-pink-800 rounded border border-pink-300 font-bold text-[10.5px] cursor-pointer"
+                    >
+                      Perempuan
+                    </button>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-purple-700 text-white font-bold text-[10px]">
+                    ✓ {studentsToPrint.length} Terpilih
+                  </span>
+                </div>
+
+                <div className="max-h-36 overflow-y-auto bg-white p-2 rounded-lg border border-purple-200 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
+                  {filteredStudents.map((s) => {
+                    const isChecked = selectedStudentIds.includes(s.idSiswa);
+                    return (
+                      <label
+                        key={s.idSiswa}
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded border transition-all cursor-pointer select-none text-[11px] ${
+                          isChecked
+                            ? 'bg-purple-50/70 border-purple-300 text-purple-950 font-bold'
+                            : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleStudentSelection(s.idSiswa)}
+                          className="rounded text-purple-600 focus:ring-purple-500 cursor-pointer"
+                        />
+                        <span className="truncate flex-1">{s.namaSiswa}</span>
+                        <span
+                          className={`text-[9px] px-1 rounded font-black ${
+                            s.jenisKelamin === 'L' ? 'bg-blue-100 text-blue-700' : 'bg-pink-100 text-pink-700'
+                          }`}
+                        >
+                          {s.jenisKelamin}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
-    )}
+      )}
+        </>
+      )}
 
       {/* 3. PRINTABLE PAPER AREA (LIVE PREVIEW & TARGET CETAK RESMI) */}
       {!isPreviewMode ? (
@@ -1253,17 +1503,20 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
             <button
               type="button"
               onClick={() => setIsPreviewMode(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer"
+              title="Aktifkan Preview Lembar Kertas"
+              aria-label="Aktifkan Preview Lembar Kertas"
+              className="w-8 h-8 inline-flex items-center justify-center bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-xs cursor-pointer"
             >
-              <Eye size={15} />
-              <span>Aktifkan Preview Lembar Kertas</span>
+              <Eye size={16} />
             </button>
             <button
               type="button"
               onClick={() => openReportPreview(currentStudent?.idSiswa)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer"
+              title="Buka Preview Pop-up"
+              aria-label="Buka Preview Pop-up"
+              className="w-8 h-8 inline-flex items-center justify-center bg-slate-800 hover:bg-slate-900 text-white rounded-lg shadow-xs cursor-pointer"
             >
-              <span>👁️ Buka Preview Pop-up</span>
+              <Maximize2 size={15} />
             </button>
           </div>
         </div>
@@ -1277,216 +1530,406 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
           </p>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* FLOATING STICKY QUICK SCROLL BAR CETAK RAPOR */}
+        <div className="space-y-2">
+          {/* FLOATING STICKY QUICK SCROLL BAR RAMPING */}
           {scrollBarMode === 'hidden' ? (
-            <div className="no-print flex justify-end mb-2">
+            <div className="no-print flex justify-end mb-1">
               <button
                 type="button"
                 onClick={() => setScrollBarMode('full')}
-                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-md border border-slate-700 font-bold text-xs cursor-pointer inline-flex items-center gap-1.5 hover:scale-102 transition-all ring-2 ring-blue-400"
-                title="Tampilkan kembali bilah scroll navigasi halaman dan cetak"
+                className="w-7 h-7 bg-slate-900 hover:bg-slate-800 text-white rounded-lg shadow-md border border-slate-700 cursor-pointer inline-flex items-center justify-center transition-all ring-1 ring-blue-400"
+                title="Tampilkan Navigasi & Pengaturan Kertas"
+                aria-label="Tampilkan Navigasi Halaman"
               >
                 <Eye size={13} className="text-amber-400" />
-                <span>📜 Tampilkan Navigasi Halaman & Cetak</span>
               </button>
             </div>
           ) : (
-            <div className="no-print sticky top-2 z-20 bg-white/95 backdrop-blur-md py-2 px-3 sm:px-4 border border-slate-300 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-2.5">
-              {/* SISI KIRI: Indikator Scroll Bar */}
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-blue-900 flex items-center gap-1.5 text-xs">
-                  <span className="text-base">📜</span>
-                  <span>Scroll Halaman:</span>
-                </span>
-                {scrollBarMode === 'compact' && (
-                  <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-200">
-                    Mode Ramping
-                  </span>
-                )}
-              </div>
-
-              {/* SISI KANAN: SEMUA TOMBOL TERSUSUN RAPI DI SAMPING KANAN */}
-              <div className="ml-auto flex items-center justify-end flex-wrap gap-1.5 sm:gap-2">
-                {/* Daftar Tombol Halaman (Hanya Tampil di Mode Penuh) */}
+            <div className="no-print sticky top-2 z-20 bg-white/95 backdrop-blur-md py-1 px-2.5 border border-slate-300 rounded-xl shadow-md flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1">
+                <Compass size={13} className="text-blue-700" />
+                <span className="font-extrabold text-blue-900 text-[11px]">Hal:</span>
                 {scrollBarMode === 'full' && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => scrollToPrintSection('print-hal-1-kaver')}
-                      className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                      title="Lompat ke Hal 1: Kaver"
-                    >
-                      📘 Hal 1
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollToPrintSection('print-hal-2-sekolah')}
-                      className="px-2 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-950 border border-cyan-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                      title="Lompat ke Hal 2: Identitas Sekolah"
-                    >
-                      🏫 Hal 2
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollToPrintSection('print-hal-3-siswa')}
-                      className="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-950 border border-purple-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                      title="Lompat ke Hal 3: Biodata Siswa"
-                    >
-                      👤 Hal 3
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollToPrintSection('print-hal-4-rapor')}
-                      className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                      title="Lompat ke Hal 4: Lembar Nilai & Capaian Belajar"
-                    >
-                      📄 Hal 4 (Nilai)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollToPrintSection('print-hal-5-ttd')}
-                      className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                      title="Lompat ke Hal 5: Catatan, Ketidakhadiran, Keputusan & Tanda Tangan"
-                    >
-                      📝 Hal 5 (Catatan & TTD)
-                    </button>
-                    {(printMode === 'p5' || printMode === 'keduanya') && (
+                  <div className="flex items-center gap-0.5 flex-wrap">
+                    {activeNavPages.map((pg) => (
                       <button
+                        key={pg.id}
                         type="button"
-                        onClick={() => scrollToPrintSection('print-hal-6-p5')}
-                        className="px-2 py-1 bg-violet-50 hover:bg-violet-100 text-violet-950 border border-violet-300 rounded-lg text-[11px] font-bold cursor-pointer transition-colors shadow-2xs"
-                        title="Lompat ke Hal 6: Rapor P5 Projek Profil Pelajar Pancasila"
+                        onClick={() => scrollToPrintSection(pg.id)}
+                        className={`min-w-6 px-1 h-6 inline-flex items-center justify-center border rounded text-[10.5px] font-bold cursor-pointer ${pg.badgeClass}`}
+                        title={`Hal ${pg.short}: ${pg.label}`}
                       >
-                        🌟 Hal 6 (P5)
+                        {pg.short}
                       </button>
-                    )}
+                    ))}
                   </div>
                 )}
-
-                {/* Tombol Scroll Cepat Sebelumnya & Berikutnya */}
-                <div className="inline-flex items-center bg-slate-100 rounded-xl p-0.5 border border-slate-200">
+                <div className="inline-flex items-center bg-slate-100 rounded p-0.5 border border-slate-200 gap-0.5">
                   <button
                     type="button"
                     onClick={scrollToPrevSection}
-                    className="px-2 py-1 hover:bg-white text-slate-700 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1"
-                    title="Scroll ke Halaman Sebelumnya"
+                    className="w-5 h-5 inline-flex items-center justify-center hover:bg-white text-slate-700 rounded cursor-pointer"
+                    title="Halaman Sebelumnya"
                   >
-                    <span>⬆️</span>
-                    <span className="hidden sm:inline">Sebelumnya</span>
+                    <ArrowUp size={11} />
                   </button>
                   <button
                     type="button"
                     onClick={scrollToNextSection}
-                    className="px-2 py-1 hover:bg-white text-slate-700 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1"
-                    title="Scroll ke Halaman Berikutnya"
+                    className="w-5 h-5 inline-flex items-center justify-center hover:bg-white text-slate-700 rounded cursor-pointer"
+                    title="Halaman Berikutnya"
                   >
-                    <span>⬇️</span>
-                    <span className="hidden sm:inline">Berikutnya</span>
+                    <ArrowDown size={11} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="ml-auto flex items-center justify-end flex-wrap gap-1">
+                {/* Huruf A-/A+ */}
+                <div className="inline-flex items-center bg-blue-50 border border-blue-200 rounded-md p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => adjustFontSize('down')}
+                    className="px-1 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 text-slate-800 rounded text-[10px] font-black border border-slate-200 cursor-pointer"
+                    title="Perkecil tulisan"
+                  >
+                    A-
+                  </button>
+                  <span className="px-1 text-[10px] font-black text-blue-900">{printFontSize}</span>
+                  <button
+                    type="button"
+                    onClick={() => adjustFontSize('up')}
+                    className="px-1 h-5 inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-black cursor-pointer"
+                    title="Perbesar tulisan"
+                  >
+                    A+
                   </button>
                 </div>
 
-                {/* Indikator Ukuran & Bentuk Kertas */}
-                <span className="text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200 font-bold text-[11px] hidden md:inline">
-                  {paperOrientation === 'portrait' ? '▯ Vertikal' : '▭ Horizontal'} ({paperSize}) • {printFontSize}
-                </span>
+                {/* Logo -/+ & Atur Logo Kaver */}
+                <div className="inline-flex items-center bg-emerald-50 border border-emerald-200 rounded-md p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Math.max(50, printLogoScale - 10);
+                      setPrintLogoScale(next);
+                      showSaveNotification(`Ukuran logo rapor diubah ke ${next}%`);
+                    }}
+                    className="px-1 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 text-slate-800 rounded text-[10px] font-black border border-slate-200 cursor-pointer"
+                    title="Perkecil logo"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogoEditorModalOpen(true)}
+                    className="px-1 h-5 inline-flex items-center gap-0.5 text-[10px] font-black text-emerald-900 hover:bg-emerald-100 rounded cursor-pointer"
+                    title="Klik untuk ganti & atur ukuran logo kaver (cm)"
+                  >
+                    <ImageIcon size={10} />
+                    <span>{printLogoScale}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Math.min(200, printLogoScale + 10);
+                      setPrintLogoScale(next);
+                      showSaveNotification(`Ukuran logo rapor diubah ke ${next}%`);
+                    }}
+                    className="px-1 h-5 inline-flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-black cursor-pointer"
+                    title="Perbesar logo"
+                  >
+                    +
+                  </button>
+                </div>
 
-                {/* Tombol Cetak Utama */}
+                {/* Lebar Kertas (- / +) */}
+                <div className="inline-flex items-center bg-cyan-50 border border-cyan-300 rounded-md p-0.5 gap-0.5" title="Perbesar / Perkecil Lebar Kertas">
+                  <button
+                    type="button"
+                    onClick={() => adjustPaperWidth(-5)}
+                    className="px-1.5 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 text-slate-800 rounded text-[10px] font-black border border-slate-200 cursor-pointer"
+                    title="Perkecil lebar kertas (-5%)"
+                  >
+                    Lebar-
+                  </button>
+                  <span className="px-1 text-[10px] font-black text-cyan-950">{paperWidthPercent}%</span>
+                  <button
+                    type="button"
+                    onClick={() => adjustPaperWidth(5)}
+                    className="px-1.5 h-5 inline-flex items-center justify-center bg-cyan-600 hover:bg-cyan-700 text-white rounded text-[10px] font-black cursor-pointer"
+                    title="Perbesar lebar kertas (+5%)"
+                  >
+                    Lebar+
+                  </button>
+                </div>
+
+                {/* Skala Kertas (- / +) */}
+                <div className="inline-flex items-center bg-amber-50 border border-amber-300 rounded-md p-0.5 gap-0.5" title="Perbesar / Perkecil Skala Kertas">
+                  <button
+                    type="button"
+                    onClick={() => adjustPaperScale(-5)}
+                    className="px-1.5 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 text-slate-800 rounded text-[10px] font-black border border-slate-200 cursor-pointer"
+                    title="Perkecil skala kertas (-5%)"
+                  >
+                    Skala-
+                  </button>
+                  <span className="px-1 text-[10px] font-black text-amber-950">{printScale}%</span>
+                  <button
+                    type="button"
+                    onClick={() => adjustPaperScale(5)}
+                    className="px-1.5 h-5 inline-flex items-center justify-center bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-black cursor-pointer"
+                    title="Perbesar skala kertas (+5%)"
+                  >
+                    Skala+
+                  </button>
+                </div>
+
+                {/* Toggle Margin Inline (Ki/Ka/At/Bw) */}
+                <button
+                  type="button"
+                  onClick={() => setShowInlineMargins((v) => !v)}
+                  className={`h-6 px-1.5 inline-flex items-center gap-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                    showInlineMargins
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                  }`}
+                  title="Tampilkan / Sembunyikan kontrol batas Ki/Ka/At/Bw"
+                >
+                  <SlidersHorizontal size={11} />
+                  <span>Margin</span>
+                </button>
+
+                {showInlineMargins && (
+                  <div className="inline-flex items-center bg-indigo-50 border border-indigo-200 rounded-md p-0.5 gap-0.5">
+                    {(
+                      [
+                        { side: 'left', short: 'Ki', title: 'Kiri' },
+                        { side: 'right', short: 'Ka', title: 'Kanan' },
+                        { side: 'top', short: 'At', title: 'Atas' },
+                        { side: 'bottom', short: 'Bw', title: 'Bawah' }
+                      ] as const
+                    ).map(({ side, short, title }) => (
+                      <div key={side} className="inline-flex items-center gap-0.5 bg-white border border-indigo-200 rounded px-0.5">
+                        <span className="text-[9px] font-black text-indigo-900" title={`Batas ${title}`}>
+                          {short}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => adjustPaperMargin(side, -2)}
+                          className="w-4 h-4 inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-[9px] font-black cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="text-[9px] font-mono font-bold text-slate-800 min-w-[14px] text-center">
+                          {paperMargins[side]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => adjustPaperMargin(side, 2)}
+                          className="w-4 h-4 inline-flex items-center justify-center bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[9px] font-black cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={resetPaperLayout}
+                      className="px-1.5 h-4 inline-flex items-center justify-center bg-white hover:bg-slate-100 text-blue-700 border border-indigo-200 rounded text-[9px] font-bold cursor-pointer"
+                      title="Kembalikan margin & ukuran kertas standar"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
+
+                {/* Fit Layar vs 1:1 Ukuran Kertas Asli */}
+                <button
+                  type="button"
+                  onClick={() => setIsFullPaperWidth((v) => !v)}
+                  className={`h-6 px-1.5 inline-flex items-center gap-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                    isFullPaperWidth
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                  title={isFullPaperWidth ? 'Kertas otomatis Fit penuh ke lebar layar (proporsi kertas tetap terjaga)' : 'Klik agar kertas memenuhi lebar layar secara proporsional'}
+                >
+                  {isFullPaperWidth ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+                  <span>{isFullPaperWidth ? 'Fit' : '1:1'}</span>
+                </button>
+
+                {/* Perluas Kertas (Sembunyikan/Buka Panel Samping Kanan) */}
+                <button
+                  type="button"
+                  onClick={() => setIsRightPanelCollapsed((v) => !v)}
+                  className={`h-6 px-1.5 inline-flex items-center gap-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                    isRightPanelCollapsed
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                  }`}
+                  title={isRightPanelCollapsed ? 'Tampilkan panel samping kanan' : 'Sembunyikan panel kanan agar kertas lebih luas'}
+                >
+                  {isRightPanelCollapsed ? <PanelRightOpen size={11} /> : <PanelRightClose size={11} />}
+                  <span className="hidden sm:inline">{isRightPanelCollapsed ? 'Panel' : 'Luas'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openReportPreview(currentStudent?.idSiswa)}
+                  className="h-6 px-1.5 inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-[10px] font-bold cursor-pointer shadow-2xs"
+                  title="Preview Rapor Layar Penuh"
+                  aria-label="Preview Rapor"
+                >
+                  <Eye size={11} className="text-amber-300" />
+                  <span className="hidden sm:inline">Preview</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handlePrintAllPages}
-                  className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-black text-xs cursor-pointer inline-flex items-center gap-1.5 shadow-sm transition-all hover:scale-102"
-                  title="Cetak otomatis seluruh halaman rapor sekarang"
+                  className="h-6 px-2 inline-flex items-center gap-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-md text-[10px] font-black cursor-pointer shadow-2xs"
+                  title="Cetak Semua Halaman"
+                  aria-label="Cetak Semua Halaman"
                 >
-                  <Printer size={14} className="text-amber-300" />
-                  <span>Cetak Semua Halaman</span>
+                  <Printer size={11} className="text-amber-300" />
+                  <span>Cetak</span>
                 </button>
 
-                {/* Kontrol Bilah: Rampingkan / Perluas & Hilangkan */}
-                <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-300 shadow-2xs">
+                <div className="inline-flex items-center rounded-md bg-slate-100 p-0.5 border border-slate-300 gap-0.5">
                   {scrollBarMode === 'compact' ? (
                     <button
                       type="button"
                       onClick={() => setScrollBarMode('full')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                      title="Perluas tombol scroll halaman (tampilkan Hal 1 s/d Hal 6)"
+                      className="w-5 h-5 inline-flex items-center justify-center rounded text-blue-700 hover:bg-blue-50 cursor-pointer"
+                      title="Tampilkan nomor halaman 1-6"
                     >
-                      <Maximize2 size={12} />
-                      <span className="hidden sm:inline">Perluas</span>
+                      <Maximize2 size={11} />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setScrollBarMode('compact')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
-                      title="Rampingkan bilah scroll halaman"
+                      className="w-5 h-5 inline-flex items-center justify-center rounded text-slate-700 hover:bg-slate-200 cursor-pointer"
+                      title="Rampingkan bilah"
                     >
-                      <Minimize2 size={12} />
-                      <span className="hidden sm:inline">Rampingkan</span>
+                      <Minimize2 size={11} />
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setScrollBarMode('hidden')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                    title="Sembunyikan bilah scroll ini"
+                    className="w-5 h-5 inline-flex items-center justify-center rounded text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    title="Sembunyikan bilah ini"
                   >
-                    <EyeOff size={12} />
-                    <span className="hidden sm:inline">Hilangkan</span>
+                    <EyeOff size={11} />
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          <div className="printable-print-zone space-y-12 scroll-smooth">
-          {studentsToPrint.map((student, sIndex) => {
-            const semestersToRender: SemesterType[] =
-              printSemesterScope === 'Gabungan' ? ['Ganjil', 'Genap'] : [printSemesterScope];
-            const studentP5Projek = db.p5Projek.filter((p) => p.kelas === selectedKelas);
+          <div className="bg-white p-1 sm:p-2 print:bg-white print:p-0 print:border-none print:block flex flex-col xl:flex-row items-start justify-center gap-3">
+            <div
+              ref={paperStageRef}
+              className="printable-print-zone w-full xl:flex-1 min-w-0 overflow-x-auto space-y-6 print:space-y-0 print:overflow-visible print:block scroll-smooth pb-4 print:pb-0 bg-white"
+              style={{ ['--screen-paper-zoom' as string]: effectiveScreenZoom.toFixed(3) }}
+            >
+            {studentsToPrint.map((student, sIndex) => {
+              const semestersToRender: SemesterType[] =
+                printSemesterScope === 'Gabungan' ? ['Ganjil', 'Genap'] : [printSemesterScope];
+              const studentP5Projek = db.p5Projek.filter((p) => p.kelas === selectedKelas);
 
             return (
-              <div key={student.idSiswa} className="print-student-container">
+              <div key={student.idSiswa} className="print-student-container space-y-6 print:space-y-0">
                 {/* Indikator halaman untuk mode batch preview di layar */}
                 {printScope === 'batch' && (
-                  <div className={`no-print ${sheetMaxWClass} mx-auto mb-2 flex items-center justify-between text-xs text-slate-500 px-2 font-mono`}>
+                  <div
+                    className="no-print mx-auto flex items-center justify-between text-xs text-slate-700 bg-white/90 px-3 py-1.5 rounded-lg border border-slate-300 shadow-2xs font-mono"
+                    style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                  >
                     <span>
                       Siswa ke-{sIndex + 1} dari {studentsToPrint.length}
                     </span>
-                    <span className="font-bold text-slate-700">{student.namaSiswa}</span>
+                    <span className="font-bold text-slate-900">{student.namaSiswa}</span>
                   </div>
                 )}
 
-                {/* HALAMAN KAVER RAPOR */}
+                {/* HALAMAN 1: KAVER RAPOR */}
                 {(printMode === 'kaver' || printMode === 'keduanya') && (
-                  <div
-                    id="print-hal-1-kaver"
-                    className={`report-typography-scope bg-white rounded-xl shadow-lg border border-slate-200 p-4 sm:p-8 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                    style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                  >
-                    <ReportCoverPage sekolah={db.sekolah} student={student} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                  <div id="print-hal-1-kaver" className="scroll-mt-20">
+                    <div
+                      className="no-print mx-auto mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold text-slate-700 px-1"
+                      style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-white">Halaman 1</span>
+                        <span>Kaver Rapor</span>
+                        <span className="text-slate-500 font-mono font-normal">
+                          • {paperSize} {paperOrientation === 'portrait' ? 'Vertikal' : 'Horizontal'} ({effectivePaperWidthMm}×{effectivePaperHeightMm}mm)
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setLogoEditorModalOpen(true)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 shadow-2xs cursor-pointer"
+                      >
+                        <ImageIcon size={11} />
+                        <span>Atur &amp; Ganti Logo Kaver</span>
+                      </button>
+                    </div>
+                    <div
+                      className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${printMode === 'kaver' ? 'print-last-sheet' : ''} relative`}
+                      style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                    >
+                      <ReportCoverPage sekolah={db.sekolah} student={student} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                    </div>
                   </div>
                 )}
 
-                {/* HALAMAN RAPOR PESERTA DIDIK (IDENTITAS SEKOLAH) */}
+                {/* HALAMAN 2: RAPOR PESERTA DIDIK (IDENTITAS SEKOLAH) */}
                 {(printMode === 'identitas' || printMode === 'keduanya') && (
-                  <div
-                    id="print-hal-2-sekolah"
-                    className={`report-typography-scope bg-white rounded-xl shadow-lg border border-slate-200 p-4 sm:p-8 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                    style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                  >
-                    <ReportSchoolIdentityPage sekolah={db.sekolah} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                  <div id="print-hal-2-sekolah" className="scroll-mt-20">
+                    <div
+                      className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                      style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-white">
+                          Halaman {printMode === 'identitas' ? 1 : 2}
+                        </span>
+                        <span>Identitas Satuan Pendidikan</span>
+                      </span>
+                    </div>
+                    <div
+                      className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break relative`}
+                      style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                    >
+                      <ReportSchoolIdentityPage sekolah={db.sekolah} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                    </div>
                   </div>
                 )}
 
-                {/* HALAMAN IDENTITAS PESERTA DIDIK (BIODATA LENGKAP SISWA) */}
+                {/* HALAMAN 3: IDENTITAS PESERTA DIDIK (BIODATA LENGKAP SISWA) */}
                 {(printMode === 'identitas' || printMode === 'keduanya') && (
-                  <div
-                    id="print-hal-3-siswa"
-                    className={`report-typography-scope bg-white rounded-xl shadow-lg border border-slate-200 p-4 sm:p-8 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                    style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                  >
-                    <ReportStudentIdentityPage sekolah={db.sekolah} student={student} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                  <div id="print-hal-3-siswa" className="scroll-mt-20">
+                    <div
+                      className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                      style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-white">
+                          Halaman {printMode === 'identitas' ? 2 : 3}
+                        </span>
+                        <span>Identitas Peserta Didik</span>
+                      </span>
+                    </div>
+                    <div
+                      className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${printMode === 'identitas' ? 'print-last-sheet' : ''} relative`}
+                      style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                    >
+                      <ReportStudentIdentityPage sekolah={db.sekolah} student={student} paperSize={paperSize} paperOrientation={paperOrientation} fontFamily={printFontFamily} fontSize={printFontSize} />
+                    </div>
                   </div>
                 )}
 
@@ -1599,11 +2042,16 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                       k.semester === semItem
                   );
 
+                  const { hasPart2 } = splitAcademicScoresForPages(studentScores);
+
                   return (
                     <React.Fragment key={semItem}>
                       {/* Penanda Semester di layar saat mode Gabungan */}
                       {printSemesterScope === 'Gabungan' && (
-                        <div className={`no-print ${sheetMaxWClass} mx-auto mb-2 px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-bold flex items-center justify-between`}>
+                        <div
+                          className="no-print mx-auto px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-between"
+                          style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                        >
                           <span>
                             {isSem2 ? '🎓 RAPOR SEMESTER 2 (GENAP) — + KEPUTUSAN' : '📄 RAPOR SEMESTER 1 (GANJIL)'}
                           </span>
@@ -1611,129 +2059,183 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                         </div>
                       )}
 
-                      {/* HALAMAN RAPOR (LEMBAR NILAI & CAPAIAN BELAJAR KURIKULUM MERDEKA) */}
+                      {/* HALAMAN 4: LAPORAN HASIL BELAJAR (BAGIAN 1: WAJIB + SENI PILIHAN) */}
                       {(printMode === 'akademik' || printMode === 'keduanya') && (
-                        <div
-                          id={semIdx === 0 ? 'print-hal-4-rapor' : undefined}
-                          className={`report-typography-scope report-paper-sheet bg-white rounded-xl shadow-lg border border-slate-200 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                          style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                        >
-                          <ReportAcademicHeaderAndScores
-                            student={student}
-                            sekolah={db.sekolah}
-                            selectedKelas={selectedKelas}
-                            selectedFase={selectedFase}
-                            semester={semItem}
-                            studentScores={studentScores}
-                          />
-
-                          {/* FOOTER HALAMAN 4 */}
-                          <div className="pt-3 border-t border-slate-300 flex justify-between items-center text-[10px] text-slate-500 font-mono mt-4">
-                            <span>Rapor Peserta Didik • {student.namaSiswa} ({student.nisn || '-'})</span>
-                            <span>Halaman 4 dari 5 • Semester {isSem2 ? '2 (Genap)' : '1 (Ganjil)'}</span>
+                        <div id={semIdx === 0 ? 'print-hal-4-rapor' : undefined} className="scroll-mt-20">
+                          <div
+                            className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 text-white">
+                                Halaman {printMode === 'akademik' ? 1 : 4}
+                              </span>
+                              <span>Laporan Hasil Belajar (Nilai 1)</span>
+                            </span>
+                          </div>
+                          <div
+                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break relative`}
+                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                          >
+                            <ReportAcademicHeaderAndScores
+                              student={student}
+                              sekolah={db.sekolah}
+                              selectedKelas={selectedKelas}
+                              selectedFase={selectedFase}
+                              semester={semItem}
+                              studentScores={studentScores}
+                              pagePart={hasPart2 ? 'part1' : 'all'}
+                            />
                           </div>
                         </div>
                       )}
 
-                      {/* HALAMAN 5: EKSTRAKURIKULER, CATATAN WALI KELAS, KETIDAKHADIRAN, KEPUTUSAN (SEM 2) & TTD */}
-                      {(printMode === 'akademik' || printMode === 'keduanya') && (
-                        <div
-                          id={semIdx === 0 ? 'print-hal-5-ttd' : undefined}
-                          className={`report-typography-scope report-paper-sheet bg-white rounded-xl shadow-lg border border-slate-200 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20 flex flex-col justify-between`}
-                          style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                        >
-                          <div>
-                            {/* HEADER IDENTITAS SINGKAT HALAMAN 5 */}
-                            <div className="pb-3 border-b-2 border-slate-900 mb-5 flex items-center justify-between text-xs">
-                              <div>
-                                <span className="font-bold uppercase tracking-wider text-slate-900 block font-serif">
-                                  {db.sekolah.namaSekolah}
-                                </span>
-                                <span className="text-[11px] text-slate-600">
-                                  Nama Siswa: <strong className="text-slate-900">{student.namaSiswa}</strong> • NISN: <span className="font-mono">{student.nisn || '-'}</span>
-                                </span>
-                              </div>
-                              <div className="text-right text-[11px] text-slate-700">
-                                <div>
-                                  Kelas: <strong className="text-slate-900">{selectedKelas}</strong> • Semester:{' '}
-                                  <strong className="text-slate-900">{isSem2 ? '2 (Genap)' : '1 (Ganjil)'}</strong>
-                                </div>
-                                <div>Tahun Pelajaran: <strong>{db.sekolah.tahunPelajaran}</strong></div>
-                              </div>
-                            </div>
-
-                            {/* B. EKSTRAKURIKULER */}
-                            <ReportExtracurricularTable studentEkskul={studentEkskul} />
-
-                            {/* CATATAN WALI KELAS, KETIDAKHADIRAN, KEPUTUSAN (KHUSUS SEM 2), TANGGAPAN ORANG TUA & TTD */}
-                            <ReportBottomSection
-                              semester={semItem}
+                      {/* HALAMAN 5: LANJUTAN TABEL NILAI (SISA MAPEL + MUATAN LOKAL) */}
+                      {(printMode === 'akademik' || printMode === 'keduanya') && hasPart2 && (
+                        <div id={semIdx === 0 ? 'print-hal-5-nilai' : undefined} className="scroll-mt-20">
+                          <div
+                            className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 text-white">
+                                Halaman {printMode === 'akademik' ? 2 : 5}
+                              </span>
+                              <span>Lanjutan Nilai &amp; Muatan Lokal</span>
+                            </span>
+                          </div>
+                          <div
+                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break relative`}
+                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                          >
+                            <ReportAcademicHeaderAndScores
                               student={student}
-                              selectedKelas={selectedKelas}
                               sekolah={db.sekolah}
-                              waliKelasGuru={waliKelasGuru}
-                              catatanWaliKelas={studentNote}
-                              kehadiran={studentAtt}
-                              keputusan={studentDecision}
-                              onEditKeputusan={
-                                isSem2 ? () => setActiveMenu('rapor_akademik') : undefined
-                              }
+                              selectedKelas={selectedKelas}
+                              selectedFase={selectedFase}
+                              semester={semItem}
+                              studentScores={studentScores}
+                              pagePart="part2"
                             />
                           </div>
+                        </div>
+                      )}
 
-                          {/* FOOTER HALAMAN 5 */}
-                          <div className="pt-4 border-t border-slate-300 flex justify-between items-center text-[10px] text-slate-500 font-mono mt-6">
-                            <span>Rapor Peserta Didik • {student.namaSiswa} ({student.nisn || '-'})</span>
-                            <span>Halaman 5 dari 5 • Semester {isSem2 ? '2 (Genap)' : '1 (Ganjil)'}</span>
+                      {/* HALAMAN 6: EKSTRAKURIKULER, KETIDAKHADIRAN, KEPUTUSAN (SEM 2) & TTD */}
+                      {(printMode === 'akademik' || printMode === 'keduanya') && (
+                        <div id={semIdx === 0 ? 'print-hal-5-ttd' : undefined} className="scroll-mt-20">
+                          <div
+                            className="no-print mx-auto mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold text-slate-700 px-1"
+                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 text-white">
+                                Halaman {printMode === 'akademik' ? (hasPart2 ? 3 : 2) : (hasPart2 ? 6 : 5)}
+                              </span>
+                              <span>
+                                {printShowEkskul
+                                  ? 'Ekstrakurikuler, Ketidakhadiran & Pengesahan'
+                                  : 'Ketidakhadiran & Pengesahan (Ekskul Disembunyikan)'}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPrintShowEkskul(!printShowEkskul)}
+                              className={`inline-flex items-center gap-1 h-6 px-2 rounded-md border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                                printShowEkskul
+                                  ? 'bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-300'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs'
+                              }`}
+                              title={printShowEkskul ? 'Sembunyikan tabel Ekstrakurikuler' : 'Tampilkan kembali tabel Ekstrakurikuler'}
+                            >
+                              {printShowEkskul ? <EyeOff size={11} /> : <Eye size={11} />}
+                              <span>{printShowEkskul ? 'Sembunyikan Ekstrakurikuler' : 'Tampilkan Ekstrakurikuler'}</span>
+                            </button>
+                          </div>
+                          <div
+                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${printMode === 'akademik' && semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''} flex flex-col justify-between relative`}
+                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                          >
+                            <div>
+                              {/* EKSTRAKURIKULER (5 BARIS) */}
+                              {printShowEkskul && (
+                                <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+                              )}
+
+                              {/* KETIDAKHADIRAN, KEPUTUSAN (SEMESTER 2), CATATAN WALI & TTD */}
+                              <ReportBottomSection
+                                semester={semItem}
+                                student={student}
+                                selectedKelas={selectedKelas}
+                                sekolah={db.sekolah}
+                                waliKelasGuru={waliKelasGuru}
+                                catatanWaliKelas={studentNote}
+                                kehadiran={studentAtt}
+                                keputusan={studentDecision}
+                                pengesahanOleh={pengesahanOleh}
+                                onEditKeputusan={
+                                  isSem2 ? () => setActiveMenu('ket_naik_kelas') : undefined
+                                }
+                              />
+                            </div>
                           </div>
                         </div>
                       )}
 
                       {/* HALAMAN CETAK RAPOR PTS (PENILAIAN TENGAH SEMESTER) */}
                       {printMode === 'pts' && (
-                        <div
-                          id={semIdx === 0 ? 'print-hal-pts' : undefined}
-                          className={`report-typography-scope report-paper-sheet bg-white rounded-xl shadow-lg border border-slate-200 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                          style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                        >
-                          {/* KOP RAPOR PTS RESMI */}
-                          <div className="pb-4 border-b-2 border-slate-900 mb-6 flex items-center justify-between gap-4">
-                            <div className="w-20 h-20 shrink-0 flex items-center justify-center">
-                              <LogoKabupaten
-                                url={db.sekolah.logoKiriUrl}
-                                size={76}
-                                className="w-16 h-16 sm:w-20 sm:h-20"
-                                label="Logo Pemda Kab"
-                              />
-                            </div>
-
-                            <div className="flex-1 text-center">
-                              <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                {db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
-                              </div>
-                              <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
-                              </div>
-                              <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 uppercase my-0.5">
-                                {db.sekolah.namaSekolah}
-                              </h1>
-                              <p className="text-[11px] text-slate-600 leading-tight">
-                                Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan}, Kab. {db.sekolah.kabupaten}, Prov. {db.sekolah.provinsi}
-                              </p>
-                              <p className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                NPSN: {db.sekolah.npsn} | NSS: {db.sekolah.nss}
-                              </p>
-                            </div>
-
-                            <div className="w-20 h-20 shrink-0 flex items-center justify-center">
-                              <LogoTutWuriHandayani
-                                url={db.sekolah.logoKananUrl}
-                                size={76}
-                                className="w-16 h-16 sm:w-20 sm:h-20"
-                                label="Logo Tut Wuri Handayani"
-                              />
-                            </div>
+                        <div id={semIdx === 0 ? 'print-hal-pts' : undefined} className="scroll-mt-20">
+                          <div
+                            className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-amber-700 text-white">PTS</span>
+                              <span>Laporan Penilaian Tengah Semester</span>
+                            </span>
                           </div>
+                          <div
+                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''}`}
+                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                          >
+                            {/* KOP RAPOR PTS RESMI */}
+                            <div className="print-kop-header pb-4 border-b-2 border-slate-900 mb-6 flex items-center justify-between gap-4">
+                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
+                                <LogoKabupaten
+                                  url={db.sekolah.logoKiriUrl}
+                                  size={68}
+                                  maxScale={145}
+                                  label="Logo Pemda Kab"
+                                />
+                              </div>
+
+                              <div className="flex-1 text-center min-w-0">
+                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
+                                  {db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
+                                </div>
+                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
+                                  {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
+                                </div>
+                                <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 uppercase my-0.5">
+                                  {db.sekolah.namaSekolah}
+                                </h1>
+                                <p className="text-[11px] text-slate-600 leading-tight">
+                                  Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan}, Kab. {db.sekolah.kabupaten}, Prov. {db.sekolah.provinsi}
+                                </p>
+                                <p className="text-[10px] text-slate-500 font-mono mt-0.5">
+                                  NPSN: {db.sekolah.npsn} | NSS: {db.sekolah.nss}
+                                </p>
+                              </div>
+
+                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
+                                <LogoTutWuriHandayani
+                                  url={db.sekolah.logoKananUrl}
+                                  size={68}
+                                  maxScale={145}
+                                  label="Logo Tut Wuri Handayani"
+                                />
+                              </div>
+                            </div>
 
                           <div className="text-center mb-6">
                             <h2 className="text-xl sm:text-2xl font-black tracking-wider uppercase underline underline-offset-4 text-slate-950 font-serif">
@@ -1848,50 +2350,50 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                               const avgPtsNilai = scoredPtsCount > 0 ? (totalPtsNilai / scoredPtsCount).toFixed(2) : '0';
 
                               return (
-                                <table className="w-full text-[11px] border-collapse border border-slate-900">
+                                <table className="w-full text-[11px] border-collapse border border-slate-900 bg-white">
                                   <thead>
-                                    <tr className="bg-slate-100 text-slate-900">
+                                    <tr className="bg-white text-slate-900">
                                       <th className="border border-slate-900 py-2 px-2 text-center w-[2.8em]">No</th>
                                       <th className="border border-slate-900 py-2 px-3 text-left min-w-[9em] w-[20%]">Mata Pelajaran</th>
                                       <th className="border border-slate-900 py-2 px-2 text-center w-[3.8em]">KKM</th>
                                       <th className="border border-slate-900 py-2 px-2 text-center w-[4.8em]">Formatif</th>
                                       <th className="border border-slate-900 py-2 px-2 text-center w-[4.5em]">PTS</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[4.8em] bg-slate-200 font-bold">Nilai Akhir</th>
+                                      <th className="border border-slate-900 py-2 px-2 text-center w-[4.8em] bg-white font-bold">Nilai Akhir</th>
                                       <th className="border border-slate-900 py-2 px-2 text-center w-[7em]">Capaian Kompetensi</th>
                                       <th className="border border-slate-900 py-2 px-3 text-left">Deskripsi Capaian Pembelajaran</th>
                                     </tr>
                                   </thead>
                                   <tbody>
                                     {ptsRows.map((row, mIdx) => (
-                                      <tr key={row.mapel.kode || row.mapel.mataPelajaran} className="hover:bg-slate-50/50">
+                                      <tr key={row.mapel.kode || row.mapel.mataPelajaran} className="bg-white">
                                         <td className="border border-slate-900 py-2 px-2 text-center font-bold text-slate-600">{mIdx + 1}</td>
                                         <td className="border border-slate-900 py-2 px-3 font-semibold text-slate-900">{row.mapel.mataPelajaran}</td>
                                         <td className="border border-slate-900 py-2 px-2 text-center font-mono font-bold">{row.kkm}</td>
                                         <td className="border border-slate-900 py-2 px-2 text-center font-mono">{row.formatif ?? '-'}</td>
                                         <td className="border border-slate-900 py-2 px-2 text-center font-mono">{row.ptsScore ?? '-'}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-bold font-mono bg-slate-100">{row.nilaiAkhir > 0 ? row.nilaiAkhir : '-'}</td>
+                                        <td className="border border-slate-900 py-2 px-2 text-center font-bold font-mono bg-white">{row.nilaiAkhir > 0 ? row.nilaiAkhir : '-'}</td>
                                         <td className="border border-slate-900 py-2 px-2 text-center font-bold text-slate-800">{row.capaianKompetensi}</td>
                                         <td className="border border-slate-900 py-2 px-3 text-slate-800 leading-snug">{row.deskripsi}</td>
                                       </tr>
                                     ))}
                                   </tbody>
                                   <tfoot>
-                                    <tr className="bg-slate-100 text-slate-950 font-bold border-t-2 border-slate-900">
+                                    <tr className="bg-white text-slate-950 font-bold border-t-2 border-slate-900">
                                       <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider font-bold">
                                         JUMLAH NILAI
                                       </td>
-                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-slate-200">
+                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-white">
                                         {totalPtsNilai}
                                       </td>
                                       <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-600 text-[10px]">
                                         Total akumulasi capaian nilai tengah semester seluruh mata pelajaran
                                       </td>
                                     </tr>
-                                    <tr className="bg-slate-100 text-slate-950 font-bold border-t border-slate-900">
+                                    <tr className="bg-white text-slate-950 font-bold border-t border-slate-900">
                                       <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider font-bold">
                                         RATA-RATA NILAI
                                       </td>
-                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-amber-100 text-amber-950">
+                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-white text-slate-950">
                                         {avgPtsNilai}
                                       </td>
                                       <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-600 text-[10px]">
@@ -1922,111 +2424,121 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                               <p className="text-[11px] text-slate-600 font-mono">NIP. {waliKelasGuru.nip}</p>
                             </div>
                           </div>
+                          </div>
                         </div>
                       )}
 
-                      {/* HALAMAN 6: RAPOR P5 (PROJEK PENGUATAN PROFIL PELAJAR PANCASILA) */}
+                      {/* HALAMAN P5 (PROJEK PENGUATAN PROFIL PELAJAR PANCASILA) */}
                       {(printMode === 'p5' || printMode === 'keduanya') && (
-                        <div
-                          id={semIdx === 0 ? 'print-hal-6-p5' : undefined}
-                          className={`report-typography-scope report-paper-sheet bg-white rounded-xl shadow-lg border border-slate-200 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full mb-8 text-slate-900 print-page-break scroll-mt-20`}
-                          style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                        >
-                          <div className="pb-4 border-b-2 border-slate-900 mb-6 flex items-center justify-between gap-4">
-                            <div className="w-20 h-20 shrink-0 flex items-center justify-center">
-                              <LogoKabupaten
-                                url={db.sekolah.logoKiriUrl}
-                                size={76}
-                                className="w-16 h-16 sm:w-20 sm:h-20"
-                                label="Logo Pemda"
-                              />
-                            </div>
-
-                            <div className="flex-1 text-center">
-                              <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                {db.sekolah.namaPemerintah ||
-                                  'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
-                              </div>
-                              <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
-                              </div>
-                              <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 uppercase my-0.5">
-                                {db.sekolah.namaSekolah}
-                              </h1>
-                              <p className="text-[11px] text-slate-600 leading-tight">
-                                Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan},
-                                Kab. {db.sekolah.kabupaten}, Prov. {db.sekolah.provinsi}
-                              </p>
-                            </div>
-
-                            <div className="w-20 h-20 shrink-0 flex items-center justify-center">
-                              <LogoTutWuriHandayani
-                                url={db.sekolah.logoKananUrl}
-                                size={76}
-                                className="w-16 h-16 sm:w-20 sm:h-20"
-                                label="Logo Sekolah"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="text-center mb-6">
-                            <h2 className="text-sm font-extrabold tracking-wider uppercase underline underline-offset-4">
-                              RAPOR PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5)
-                            </h2>
-                            <span className="text-[11px] font-semibold text-slate-600 block mt-1">
-                              TAHUN PELAJARAN {db.sekolah.tahunPelajaran} • SEMESTER{' '}
-                              {semItem.toUpperCase()}
+                        <div id={semIdx === 0 ? 'print-hal-6-p5' : undefined} className="scroll-mt-20">
+                          <div
+                            className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-violet-700 text-white">P5</span>
+                              <span>Rapor Projek Penguatan Profil Pelajar Pancasila</span>
                             </span>
                           </div>
-
-                          {/* IDENTITAS */}
-                          <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 text-xs pb-4 border-b border-slate-300 mb-6">
-                            <div className="space-y-1">
-                              <div className="flex">
-                                <span className="w-32 text-slate-600">Nama Siswa</span>
-                                <span className="w-3">:</span>
-                                <span className="font-bold text-slate-900">{student.namaSiswa}</span>
+                          <div
+                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''}`}
+                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                          >
+                            <div className="print-kop-header pb-4 border-b-2 border-slate-900 mb-6 flex items-center justify-between gap-4">
+                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
+                                <LogoKabupaten
+                                  url={db.sekolah.logoKiriUrl}
+                                  size={68}
+                                  maxScale={145}
+                                  label="Logo Pemda"
+                                />
                               </div>
-                              <div className="flex">
-                                <span className="w-32 text-slate-600">NISN / NIS</span>
-                                <span className="w-3">:</span>
-                                <span className="font-mono text-slate-800">
-                                  {student.nisn &&
-                                  !student.nisn.startsWith('BLM_') &&
-                                  student.nisn !== '-'
-                                    ? student.nisn
-                                    : '-'}{' '}
-                                  /{' '}
-                                  {student.nis && student.nis !== '-' ? student.nis : '-'}
-                                </span>
+
+                              <div className="flex-1 text-center min-w-0">
+                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
+                                  {db.sekolah.namaPemerintah ||
+                                    'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
+                                </div>
+                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
+                                  {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
+                                </div>
+                                <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 uppercase my-0.5">
+                                  {db.sekolah.namaSekolah}
+                                </h1>
+                                <p className="text-[11px] text-slate-600 leading-tight">
+                                  Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan},
+                                  Kab. {db.sekolah.kabupaten}, Prov. {db.sekolah.provinsi}
+                                </p>
+                              </div>
+
+                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
+                                <LogoTutWuriHandayani
+                                  url={db.sekolah.logoKananUrl}
+                                  size={68}
+                                  maxScale={145}
+                                  label="Logo Tut Wuri Handayani"
+                                />
                               </div>
                             </div>
 
-                            <div className="space-y-1">
-                              <div className="flex">
-                                <span className="w-32 text-slate-600">Kelas / Rombel</span>
-                                <span className="w-3">:</span>
-                                <span className="font-bold text-slate-900">
-                                  {selectedKelas}{' '}
-                                  {db.sekolah.rombel && db.sekolah.kelas === selectedKelas
-                                    ? `(${db.sekolah.rombel})`
-                                    : ''}
-                                </span>
+                            <div className="text-center mb-6">
+                              <h2 className="text-sm font-extrabold tracking-wider uppercase underline underline-offset-4">
+                                RAPOR PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5)
+                              </h2>
+                              <span className="text-[11px] font-semibold text-slate-600 block mt-1">
+                                TAHUN PELAJARAN {db.sekolah.tahunPelajaran} • SEMESTER{' '}
+                                {semItem.toUpperCase()}
+                              </span>
+                            </div>
+
+                            {/* IDENTITAS */}
+                            <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 text-xs pb-4 border-b border-slate-300 mb-6">
+                              <div className="space-y-1">
+                                <div className="flex">
+                                  <span className="w-[9.5em] shrink-0 text-slate-600">Nama Siswa</span>
+                                  <span className="w-[1.1em] shrink-0">:</span>
+                                  <span className="font-bold text-slate-900">{student.namaSiswa}</span>
+                                </div>
+                                <div className="flex">
+                                  <span className="w-[9.5em] shrink-0 text-slate-600">NISN / NIS</span>
+                                  <span className="w-[1.1em] shrink-0">:</span>
+                                  <span className="font-mono text-slate-800">
+                                    {student.nisn &&
+                                    !student.nisn.startsWith('BLM_') &&
+                                    student.nisn !== '-'
+                                      ? student.nisn
+                                      : '-'}{' '}
+                                    /{' '}
+                                    {student.nis && student.nis !== '-' ? student.nis : '-'}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="flex">
-                                <span className="w-32 text-slate-600">Face / Fase</span>
-                                <span className="w-3">:</span>
-                                <span className="font-bold text-slate-900">Fase {selectedFase}</span>
-                              </div>
-                              <div className="flex">
-                                <span className="w-32 text-slate-600">Tahun Pelajaran</span>
-                                <span className="w-3">:</span>
-                                <span className="font-semibold text-slate-800">
-                                  {db.sekolah.tahunPelajaran}
-                                </span>
+
+                              <div className="space-y-1">
+                                <div className="flex">
+                                  <span className="w-[9.5em] shrink-0 text-slate-600">Kelas / Rombel</span>
+                                  <span className="w-[1.1em] shrink-0">:</span>
+                                  <span className="font-bold text-slate-900">
+                                    {selectedKelas}{' '}
+                                    {db.sekolah.rombel && db.sekolah.kelas === selectedKelas
+                                      ? `(${db.sekolah.rombel})`
+                                      : ''}
+                                  </span>
+                                </div>
+                                <div className="flex">
+                                  <span className="w-[9.5em] shrink-0 text-slate-600">Fase</span>
+                                  <span className="w-[1.1em] shrink-0">:</span>
+                                  <span className="font-bold text-slate-900">Fase {selectedFase}</span>
+                                </div>
+                                <div className="flex">
+                                  <span className="w-[9.5em] shrink-0 text-slate-600">Tahun Pelajaran</span>
+                                  <span className="w-[1.1em] shrink-0">:</span>
+                                  <span className="font-semibold text-slate-800">
+                                    {db.sekolah.tahunPelajaran}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
 
                           {/* PROJEK ROWS */}
                           {studentP5Projek.map((pr, pIdx) => {
@@ -2036,16 +2548,16 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
 
                             return (
                               <div key={pr.idProjek} className="mb-6">
-                                <div className="bg-slate-100 p-2.5 border border-slate-900 border-b-0">
-                                  <span className="text-[10px] font-bold text-emerald-800 uppercase block">
+                                <div className="bg-white p-2.5 border border-slate-900 border-b-0">
+                                  <span className="text-[10px] font-bold text-slate-900 uppercase block">
                                     Projek {pIdx + 1} • {pr.tema}
                                   </span>
                                   <h4 className="text-xs font-bold text-slate-900">{pr.namaProjek}</h4>
                                 </div>
 
-                                <table className="w-full text-[11px] border-collapse border border-slate-900">
+                                <table className="w-full text-[11px] border-collapse border border-slate-900 bg-white">
                                   <thead>
-                                    <tr className="bg-slate-50 text-slate-900">
+                                    <tr className="bg-white text-slate-900">
                                       <th
                                         rowSpan={2}
                                         className="border border-slate-900 py-1.5 px-2 text-center w-8"
@@ -2071,7 +2583,7 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                                         Catatan Perkembangan
                                       </th>
                                     </tr>
-                                    <tr className="bg-slate-50 text-slate-900 text-[10px]">
+                                    <tr className="bg-white text-slate-900 text-[10px]">
                                       <th className="border border-slate-900 py-1 px-1 text-center w-10">BB</th>
                                       <th className="border border-slate-900 py-1 px-1 text-center w-10">MB</th>
                                       <th className="border border-slate-900 py-1 px-1 text-center w-10">BSH</th>
@@ -2153,6 +2665,7 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                               </p>
                             </div>
                           </div>
+                          </div>
                         </div>
                       )}
                     </React.Fragment>
@@ -2162,8 +2675,206 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
             );
           })}
           </div>
+
+          {/* PANEL KONTROL SAMPING KANAN (DAPAT DISEMBUNYIKAN AGAR KERTAS LEBIH LEBAR) */}
+          {isRightPanelCollapsed ? (
+            <div className="no-print print:hidden sticky top-16 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsRightPanelCollapsed(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-blue-50 text-blue-800 border-2 border-[#0022dd] rounded-lg shadow-md text-[11px] font-bold cursor-pointer"
+                title="Buka panel samping kanan"
+              >
+                <PanelRightOpen size={14} />
+                <span>Panel</span>
+              </button>
+            </div>
+          ) : (
+          <aside className="w-full xl:w-[225px] shrink-0 space-y-3 no-print print:hidden sticky top-16">
+            <div className="bg-white border border-slate-400 p-2 text-[11px] text-black shadow-md space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900">Petunjuk :</span>
+                <button
+                  type="button"
+                  onClick={() => setIsRightPanelCollapsed(true)}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-700 hover:underline cursor-pointer"
+                  title="Sembunyikan panel kanan agar kertas lebih lebar"
+                >
+                  <PanelRightClose size={12} />
+                  <span>Tutup</span>
+                </button>
+              </div>
+              <ol className="list-decimal pl-4 space-y-0.5 text-[10px] leading-snug">
+                <li>
+                  Pilih <strong className="text-red-600">Lengkap</strong> lalu klik <strong className="text-emerald-700">Cetak</strong>.
+                </li>
+                <li>
+                  Gunakan <strong className="text-cyan-700">Lebar-/+</strong> &amp; <strong className="text-amber-700">Skala-/+</strong> untuk atur lebar &amp; skala kertas.
+                </li>
+              </ol>
+            </div>
+
+            <div className="space-y-2">
+              <div>
+                <label className="block bg-black text-white font-serif font-bold text-[11px] px-2 py-0.5">
+                  Ganti Tempat dan Tanggal
+                </label>
+                <input
+                  type="text"
+                  value={tempatTanggalInput}
+                  onChange={(e) => handleTempatTanggalChange(e.target.value)}
+                  placeholder="Contoh: Balil, 23 Desember 2026"
+                  className="w-full bg-white border-2 border-[#ff0000] px-2 py-1 text-[11px] font-semibold text-black focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block bg-black text-white font-serif font-bold text-[11px] px-2 py-0.5">
+                  Pengesahan Oleh
+                </label>
+                <input
+                  type="text"
+                  list="pengesahan-rapor-options"
+                  value={pengesahanOleh}
+                  onChange={(e) => setPengesahanOleh(e.target.value)}
+                  placeholder="Kepala Sekolah"
+                  className="w-full bg-white border-2 border-[#ff0000] px-2 py-1 text-[11px] font-semibold text-black focus:outline-none"
+                />
+                <datalist id="pengesahan-rapor-options">
+                  <option value="Kepala Sekolah" />
+                  <option value="Plt. Kepala Sekolah" />
+                  <option value="Komite Sekolah" />
+                </datalist>
+              </div>
+
+              {/* KONTROL LEBAR, SKALA KERTAS & BATAS KIRI, KANAN, ATAS, BAWAH */}
+              <div className="bg-white border-2 border-[#0022dd] p-2 shadow-md space-y-1.5 text-[11px] text-black">
+                <div className="flex items-center justify-between border-b border-slate-300 pb-1">
+                  <span className="font-serif font-bold text-[11px] text-slate-900">
+                    Atur Kertas &amp; Batas (Print)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetPaperLayout}
+                    className="text-[10px] font-bold text-blue-700 hover:underline cursor-pointer"
+                    title="Kembalikan margin, lebar & ukuran kertas standar"
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                {/* Lebar Kertas */}
+                <div className="flex items-center justify-between gap-1 bg-cyan-50 border border-cyan-300 px-2 py-1 rounded">
+                  <span className="font-bold text-[10.5px] text-cyan-950">Lebar Kertas</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => adjustPaperWidth(-5)}
+                      className="w-5 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 border border-slate-400 rounded font-black text-xs cursor-pointer"
+                      title="Perkecil lebar kertas (-5%)"
+                    >
+                      -
+                    </button>
+                    <span className="w-9 text-center font-mono font-black text-[10.5px] text-cyan-950">
+                      {paperWidthPercent}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => adjustPaperWidth(5)}
+                      className="w-5 h-5 inline-flex items-center justify-center bg-cyan-600 hover:bg-cyan-700 text-white rounded font-black text-xs cursor-pointer"
+                      title="Perbesar lebar kertas (+5%)"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Skala Kertas */}
+                <div className="flex items-center justify-between gap-1 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
+                  <span className="font-bold text-[10.5px] text-amber-950">Ukuran Kertas</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => adjustPaperScale(-5)}
+                      className="w-5 h-5 inline-flex items-center justify-center bg-white hover:bg-slate-100 border border-slate-400 rounded font-black text-xs cursor-pointer"
+                      title="Perkecil skala kertas (-5%)"
+                    >
+                      -
+                    </button>
+                    <span className="w-9 text-center font-mono font-black text-[10.5px] text-amber-950">
+                      {printScale}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => adjustPaperScale(5)}
+                      className="w-5 h-5 inline-flex items-center justify-center bg-amber-600 hover:bg-amber-700 text-white rounded font-black text-xs cursor-pointer"
+                      title="Perbesar skala kertas (+5%)"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Batas Kiri, Kanan, Atas, Bawah */}
+                <div className="space-y-1">
+                  {(
+                    [
+                      { side: 'left', label: 'Samping Kiri' },
+                      { side: 'right', label: 'Samping Kanan' },
+                      { side: 'top', label: 'Bagian Atas' },
+                      { side: 'bottom', label: 'Bagian Bawah' }
+                    ] as const
+                  ).map(({ side, label }) => (
+                    <div key={side} className="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+                      <span className="font-semibold text-[10px] text-slate-800">{label}</span>
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => adjustPaperMargin(side, -2)}
+                          className="w-5 h-4 inline-flex items-center justify-center bg-white hover:bg-slate-200 border border-slate-400 rounded font-black text-[11px] cursor-pointer"
+                          title={`Perkecil ${label} (-2mm)`}
+                        >
+                          -
+                        </button>
+                        <span className="w-9 text-center font-mono font-bold text-[10px] text-indigo-900">
+                          {paperMargins[side]}mm
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => adjustPaperMargin(side, 2)}
+                          className="w-5 h-4 inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white rounded font-black text-[11px] cursor-pointer"
+                          title={`Perbesar ${label} (+2mm)`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* TOMBOL ATUR & GANTI LOGO KAVER */}
+              <button
+                type="button"
+                onClick={() => setLogoEditorModalOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs text-[11px] font-bold cursor-pointer"
+              >
+                <ImageIcon size={13} />
+                <span>Ganti &amp; Atur Logo Kaver (cm)</span>
+              </button>
+            </div>
+          </aside>
+          )}
+        </div>
         </div>
       )}
+
+      {/* Modal Editor Logo dari Toolbar / Sidebar */}
+      <CoverLogoEditorModal
+        isOpen={logoEditorModalOpen}
+        initialSlot="top"
+        onClose={() => setLogoEditorModalOpen(false)}
+      />
     </div>
   );
 };

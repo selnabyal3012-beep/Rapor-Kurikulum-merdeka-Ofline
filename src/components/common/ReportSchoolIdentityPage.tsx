@@ -12,7 +12,6 @@ interface ReportSchoolIdentityPageProps {
 
 export const ReportSchoolIdentityPage: React.FC<ReportSchoolIdentityPageProps> = ({
   sekolah,
-  paperSize = 'F4',
   paperOrientation,
   fontFamily,
   fontSize
@@ -25,16 +24,9 @@ export const ReportSchoolIdentityPage: React.FC<ReportSchoolIdentityPageProps> =
 
   return (
     <div
-      className={`report-typography-scope bg-white text-slate-900 mx-auto printable-area print-avoid-break select-none box-border flex flex-col justify-between print:bg-white ${
-        isLandscape
-          ? 'min-h-[640px]'
-          : paperSize === 'F4'
-          ? 'min-h-[1050px]'
-          : 'min-h-[960px]'
-      }`}
+      className="report-identity-sheet report-typography-scope bg-white text-slate-900 mx-auto printable-area print-avoid-break select-none box-border flex flex-col justify-between print:bg-white w-full"
       style={{
         boxSizing: 'border-box',
-        padding: isLandscape ? '28px 36px' : '48px 40px 48px 40px',
         width: '100%',
         fontFamily: effectiveFont,
         fontSize: effectiveSize,
@@ -43,7 +35,7 @@ export const ReportSchoolIdentityPage: React.FC<ReportSchoolIdentityPageProps> =
     >
       <div>
         {/* JUDUL HALAMAN */}
-        <div className={`text-center ${isLandscape ? 'pt-2 pb-6' : 'pt-8 pb-14'} space-y-1`}>
+        <div className={`text-center ${isLandscape ? 'pt-2 pb-6' : 'pt-2 pb-8'} space-y-1`}>
           <h1 className="text-xl sm:text-2xl font-bold tracking-wider uppercase text-black">
             RAPOR PESERTA DIDIK
           </h1>
@@ -55,7 +47,7 @@ export const ReportSchoolIdentityPage: React.FC<ReportSchoolIdentityPageProps> =
         {/* FORM IDENTITAS SATUAN PENDIDIKAN DENGAN TITIK DUA RATA (MENGGUNAKAN SATUAN em AGAR RAPI DI HURUF BESAR) */}
         <div
           className={`mx-auto text-sm leading-relaxed text-black ${
-            isLandscape ? 'max-w-5xl grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-3' : 'max-w-3xl pl-2 sm:pl-6 space-y-3.5'
+            isLandscape ? 'max-w-5xl grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-2.5' : 'max-w-3xl pl-2 sm:pl-4 space-y-2.5'
           }`}
         >
           <div className="flex">
@@ -133,8 +125,8 @@ export const ReportSchoolIdentityPage: React.FC<ReportSchoolIdentityPageProps> =
         </div>
       </div>
 
-      {/* Bagian Bawah Kaki Halaman (Page 2) */}
-      <div className="text-center text-xs text-slate-400 font-serif pb-4 pt-6">
+      {/* Penanda Kaki Halaman hanya untuk layar agar hasil cetak bersih */}
+      <div className="no-print text-center text-[11px] text-slate-400 font-serif pb-2 pt-6">
         <span>Halaman 2 — Rapor Peserta Didik (Identitas Satuan Pendidikan)</span>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, WifiOff, CheckCircle2 } from 'lucide-react';
+import { Download, WifiOff, CheckCircle2, HardDrive } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../../hooks/usePWA';
 
 interface PWAInstallButtonProps {
@@ -13,10 +13,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'header',
   className = '',
 }) => {
-  const { isInstallable, isInstalled, isIOS, isOfflineReady, install } = usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isIOS,
+    isOfflineReady,
+    isStandaloneFile,
+    install,
+  } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  if (isInstalled || isStandaloneFile) {
     return null;
   }
 
@@ -41,22 +48,20 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         onClick={handleClick}
         title={
           isInstallable
-            ? 'Klik untuk langsung menginstal Aplikasi Rapor ke Laptop / Desktop (Mode Offline)'
-            : 'Buka menu Instalasi Laptop & Unduh Mode Offline'
+            ? 'Instal Aplikasi Rapor ke Laptop / Desktop (Mode Offline Papua Pedalaman)'
+            : 'Mode Offline Papua Pedalaman & Instalasi Laptop'
         }
+        aria-label={isInstallable ? 'Instal di Laptop' : 'Mode Offline / Instal'}
         className={
           className ||
           (variant === 'compact'
-            ? 'inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition cursor-pointer'
-            : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-500 hover:via-indigo-500 hover:to-emerald-500 text-white text-xs font-black shadow-xs transition-all hover:scale-102 cursor-pointer ring-1 ring-blue-400/40')
+            ? 'w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 transition cursor-pointer'
+            : 'w-7 h-7 inline-flex items-center justify-center rounded-lg bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-500 hover:via-indigo-500 hover:to-emerald-500 text-white shadow-xs transition-all cursor-pointer ring-1 ring-blue-400/40 relative')
         }
       >
-        <Download size={12} className="text-amber-300" />
-        <span className="tracking-wide">
-          {isInstallable ? 'INSTAL DI LAPTOP' : 'MODE OFFLINE / INSTAL'}
-        </span>
+        <Download size={14} className="text-amber-300" />
         {isOfflineReady && (
-          <CheckCircle2 size={11} className="text-emerald-300 shrink-0" />
+          <CheckCircle2 size={9} className="text-emerald-300 absolute -bottom-0.5 -right-0.5 bg-slate-900 rounded-full" />
         )}
       </button>
 
@@ -84,13 +89,31 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
+  const { isStandaloneFile } = usePWAInstall();
+  const [dismissed, setDismissed] = useState(false);
 
-  if (isOnline) return null;
+  if (dismissed || (isOnline && !isStandaloneFile)) return null;
 
   return (
     <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xl border border-amber-400/60 print:hidden">
-      <WifiOff size={14} className="shrink-0 animate-pulse" />
-      <span>Mode Offline Aktif — Data tersimpan &amp; berjalan lokal di laptop.</span>
+      {isStandaloneFile ? (
+        <HardDrive size={14} className="shrink-0" />
+      ) : (
+        <WifiOff size={14} className="shrink-0 animate-pulse" />
+      )}
+      <span>
+        {isStandaloneFile
+          ? 'Mode File Portabel Offline (Papua Pedalaman) — Data tersimpan lokal di perangkat.'
+          : 'Mode Offline Papua Pedalaman Aktif — Data aman & berjalan lokal tanpa internet.'}
+      </span>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Tutup pemberitahuan offline"
+        className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-black/20 hover:bg-black/35 cursor-pointer"
+      >
+        Tutup
+      </button>
     </div>
   );
 };

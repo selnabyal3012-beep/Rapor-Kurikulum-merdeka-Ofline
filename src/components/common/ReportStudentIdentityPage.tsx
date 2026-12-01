@@ -29,7 +29,6 @@ function formatDateIndo(dateStr?: string): string {
 export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps> = ({
   sekolah,
   student,
-  paperSize = 'F4',
   paperOrientation,
   fontFamily,
   fontSize
@@ -42,16 +41,9 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
 
   return (
     <div
-      className={`report-typography-scope bg-white text-slate-900 mx-auto printable-area print-avoid-break select-none box-border flex flex-col justify-between print:bg-white ${
-        isLandscape
-          ? 'min-h-[640px]'
-          : paperSize === 'F4'
-          ? 'min-h-[1050px]'
-          : 'min-h-[960px]'
-      }`}
+      className="report-identity-sheet report-typography-scope bg-white text-slate-900 mx-auto printable-area print-avoid-break select-none box-border flex flex-col justify-between print:bg-white w-full"
       style={{
         boxSizing: 'border-box',
-        padding: isLandscape ? '24px 32px' : '36px 36px 32px 36px',
         width: '100%',
         fontFamily: effectiveFont,
         fontSize: effectiveSize,
@@ -60,7 +52,7 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
     >
       <div>
         {/* JUDUL HALAMAN */}
-        <div className="text-center pt-2 pb-5">
+        <div className="text-center pt-1 pb-3">
           <h1 className="text-xl sm:text-2xl font-bold tracking-wider uppercase text-black">
             IDENTITAS PESERTA DIDIK
           </h1>
@@ -68,11 +60,11 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
 
         {/* LIST BIODATA IDENTITAS PESERTA DIDIK (MENGGUNAKAN SATUAN em AGAR AMAN SAAT HURUF DIBESARKAN) */}
         <div
-          className={`mx-auto text-xs leading-relaxed text-black ${
-            isLandscape ? 'max-w-6xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2' : 'max-w-4xl space-y-2'
+          className={`mx-auto text-xs leading-snug text-black ${
+            isLandscape ? 'max-w-6xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5' : 'max-w-4xl space-y-1.5'
           }`}
         >
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {/* 1. Nama Peserta Didik */}
             <div className="flex">
               <span className="w-[12.5em] shrink-0">Nama Peserta Didik</span>
@@ -135,7 +127,7 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {/* 8. Nama Orang Tua */}
             <div>
               <div className="font-semibold text-black">Nama Orang Tua</div>
@@ -181,27 +173,27 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
                 <div className="flex">
                   <span className="w-[11.5em] shrink-0">Jalan</span>
                   <span className="w-[1.2em] text-center shrink-0">:</span>
-                  <span className="flex-1">{student.alamat || '_'}</span>
+                  <span className="flex-1">{student.alamatOrtuJalan || student.alamat || '_'}</span>
                 </div>
                 <div className="flex">
                   <span className="w-[11.5em] shrink-0">Kelurahan/Desa</span>
                   <span className="w-[1.2em] text-center shrink-0">:</span>
-                  <span className="flex-1">{sekolah.desaKelurahan || 'Kabiding'}</span>
+                  <span className="flex-1">{student.alamatOrtuDesa || sekolah.desaKelurahan || 'Kabiding'}</span>
                 </div>
                 <div className="flex">
                   <span className="w-[11.5em] shrink-0">Kecamatan</span>
                   <span className="w-[1.2em] text-center shrink-0">:</span>
-                  <span className="flex-1">{sekolah.distrikKecamatan || 'Oksibil'}</span>
+                  <span className="flex-1">{student.alamatOrtuKecamatan || sekolah.distrikKecamatan || 'Oksibil'}</span>
                 </div>
                 <div className="flex">
                   <span className="w-[11.5em] shrink-0">Kabupaten/Kota</span>
                   <span className="w-[1.2em] text-center shrink-0">:</span>
-                  <span className="flex-1">{sekolah.kabupaten || 'Pegunungan Bintang'}</span>
+                  <span className="flex-1">{student.alamatOrtuKabupaten || sekolah.kabupaten || 'Pegunungan Bintang'}</span>
                 </div>
                 <div className="flex">
                   <span className="w-[11.5em] shrink-0">Provinsi</span>
                   <span className="w-[1.2em] text-center shrink-0">:</span>
-                  <span className="flex-1">{sekolah.provinsi || 'Papua Pegunungan'}</span>
+                  <span className="flex-1">{student.alamatOrtuProvinsi || sekolah.provinsi || 'Papua Pegunungan'}</span>
                 </div>
               </div>
             </div>
@@ -232,11 +224,11 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
       </div>
 
       {/* BAGIAN BAWAH: KOTAK PAS FOTO 3X4 & TANDA TANGAN KEPALA SEKOLAH */}
-      <div className="mt-8 pt-6 border-t border-slate-200">
-        <div className="flex items-end justify-between px-8 sm:px-14">
+      <div className="mt-5 pt-4 border-t border-slate-200">
+        <div className="flex items-end justify-between px-6 sm:px-12">
           {/* Kotak Pas Foto 3x4 */}
           <div className="flex flex-col items-center">
-            <div className="w-[30mm] h-[40mm] border-2 border-black flex items-center justify-center bg-slate-50 text-center p-2 text-slate-500 shadow-2xs">
+            <div className="w-[30mm] h-[40mm] border-2 border-black flex items-center justify-center bg-white text-center p-2 text-slate-600">
               <span className="text-[11px] font-sans">Pas Foto<br />3 x 4 cm</span>
             </div>
           </div>
@@ -247,7 +239,7 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
               {[sekolah.tempatRapor, sekolah.tanggalRapor].filter((v) => v && v.trim() !== '').join(', ') || '\u00A0'}
             </div>
             <div className="font-bold mt-0.5">Kepala Sekolah,</div>
-            <div className="h-16 sm:h-20" />
+            <div className="h-14 sm:h-16" />
             <div>
               <span className="font-black text-sm sm:text-base underline uppercase tracking-wide">
                 {sekolah.namaKepalaSekolah || '........................................'}
@@ -259,7 +251,7 @@ export const ReportStudentIdentityPage: React.FC<ReportStudentIdentityPageProps>
           </div>
         </div>
 
-        <div className="text-center text-xs text-slate-400 font-serif mt-6">
+        <div className="no-print text-center text-[11px] text-slate-400 font-serif mt-4">
           <span>Halaman 3 — Identitas Peserta Didik</span>
         </div>
       </div>

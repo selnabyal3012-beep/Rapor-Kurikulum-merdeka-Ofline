@@ -185,30 +185,30 @@ export const SettingsSection: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header Utama Pengaturan */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-4 transition-colors">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <Settings size={28} />
+      <div className="bg-white dark:bg-slate-900 rounded-xl p-2.5 sm:p-3 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-2 transition-colors">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-lg border border-slate-200 dark:border-slate-700 shrink-0">
+            <Settings size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 block leading-none">
               Pusat Konfigurasi Sistem
             </span>
-            <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white">
+            <h2 className="text-sm sm:text-base font-black text-slate-800 dark:text-white leading-tight">
               Pengaturan Aplikasi &amp; Cetak Rapor
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Sesuaikan Tema Aplikasi, Ukuran &amp; Bentuk Huruf, Ukuran Kertas Rapor (F4/A4), Opsi Cetak, dan Identitas Sekolah.
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Sesuaikan Tema, Ukuran &amp; Bentuk Huruf, Kertas Rapor (F4/A4), Opsi Cetak &amp; Identitas Sekolah.
             </p>
           </div>
         </div>
 
         {saved && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 text-xs font-semibold animate-pulse">
-            <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400" />
-            <span>Pengaturan Berhasil Disimpan!</span>
+          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 text-[11px] font-semibold animate-pulse">
+            <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
+            <span>Tersimpan!</span>
           </div>
         )}
       </div>
@@ -1501,14 +1501,17 @@ export const SettingsSection: React.FC = () => {
           <div className="p-4 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-end gap-2">
             <SaveStatusIndicator
               status={saveStatus}
+              compact
               lastSavedText={lastSavedTime}
             />
             <button
               type="submit"
               disabled={saveStatus === 'saving'}
-              className="px-6 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              title="Simpan Pengaturan Sekolah"
+              aria-label="Simpan Pengaturan Sekolah"
+              className="w-8 h-8 inline-flex items-center justify-center bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-all shadow-xs cursor-pointer disabled:opacity-60"
             >
-              <Save size={15} /> Simpan Pengaturan Sekolah
+              <Save size={15} />
             </button>
           </div>
         </form>

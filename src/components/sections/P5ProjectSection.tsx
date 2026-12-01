@@ -6,7 +6,12 @@ import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { useSaveFeedback } from '../../hooks/useSaveFeedback';
-import * as XLSX from 'xlsx';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 
 export const P5ProjectSection: React.FC = () => {
@@ -59,17 +64,12 @@ export const P5ProjectSection: React.FC = () => {
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['DATA PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5)'],
-      [`Kelas: ${selectedKelas} • Fase: ${selectedFase} • Semester: ${selectedSemester}`],
-      [],
-      ['NO', 'KODE PROJEK', 'JUDUL PROJEK', 'TEMA P5', 'FASE', 'DESKRIPSI PROJEK'],
-      ['(1)', '(2)', '(3)', '(4)', '(5)', '(6)'],
-      ...projekKelas.map((p, idx) => [
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'DATA PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5)',
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Kelas: ${selectedKelas} • Fase: ${selectedFase} • Semester: ${selectedSemester}`,
+      headers: ['NO', 'KODE PROJEK', 'JUDUL PROJEK', 'TEMA P5', 'FASE', 'DESKRIPSI PROJEK'],
+      rows: projekKelas.map((p, idx) => [
         idx + 1,
         p.idProjek,
         p.namaProjek,
@@ -77,11 +77,9 @@ export const P5ProjectSection: React.FC = () => {
         p.fase,
         p.deskripsiProjek
       ])
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 32 }, { wch: 26 }, { wch: 8 }, { wch: 55 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Projek P5');
-    XLSX.writeFile(wb, `projek-p5-kelas-${selectedKelas}.xlsx`);
+    });
+    appendStyledSheet(wb, ws, 'Projek P5');
+    saveStyledWorkbook(wb, `projek-p5-kelas-${selectedKelas}.xlsx`);
   };
 
   const handleImportFile = async (file: File) => {
@@ -103,37 +101,40 @@ export const P5ProjectSection: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-100">
-            <Compass size={28} />
+      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-100 shrink-0">
+            <Compass size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-emerald-700">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-emerald-700 block leading-none">
               Projek Kokurikuler
             </span>
-            <h2 className="text-xl font-bold text-slate-800">P5 / Projek Penguatan Profil Pelajar Pancasila</h2>
-            <p className="text-xs text-slate-500">
-              Tabel DATA_PROJEK: Penentuan tema projek, judul projek tematik, dan deskripsi projek kokurikuler Kelas {selectedKelas}.
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">P5 / Projek Penguatan Profil Pelajar Pancasila</h2>
+            <p className="text-[11px] text-slate-500">
+              DATA_PROJEK: Tema projek, judul projek tematik &amp; deskripsi kokurikuler Kelas {selectedKelas}.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setActiveMenu('template_data')}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-emerald-200"
-            title="Lihat & Unduh Template Data Projek P5"
+            className="w-7 h-7 inline-flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-md transition-colors cursor-pointer border border-emerald-200"
+            title="Unduh Template Data Projek P5"
+            aria-label="Unduh Template P5"
           >
-            <FolderDown size={14} /> Unduh Template P5
+            <FolderDown size={13} />
           </button>
           <button
             onClick={handleOpenAdd}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+            title="Tambah Projek P5 Baru"
+            aria-label="Tambah Projek P5 Baru"
+            className="w-7 h-7 inline-flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 text-white rounded-md transition-all shadow-2xs cursor-pointer"
           >
-            <Plus size={15} /> Tambah Projek P5 Baru
+            <Plus size={14} />
           </button>
         </div>
       </div>

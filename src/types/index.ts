@@ -46,7 +46,9 @@ export interface SchoolIdentity {
   desaKelurahan: string;
   distrikKecamatan: string;
   kabupaten: string;
+  kabupatenLabel?: string;
   provinsi: string;
+  faks?: string;
   kodePos: string;
   telepon?: string;
   emailSekolah?: string;
@@ -58,6 +60,9 @@ export interface SchoolIdentity {
   logoUrl?: string;
   tempatRapor: string;
   tanggalRapor: string;
+  tempatTanggalRapor?: string;
+  kelasParalel?: string;
+  jumlahSiswaProfil?: number;
 }
 
 export interface Teacher {
@@ -91,6 +96,7 @@ export interface Student {
   nisn: string;
   nis: string;
   namaSiswa: string;
+  namaPanggilan?: string;
   jenisKelamin: 'L' | 'P';
   tempatLahir: string;
   tanggalLahir: string;
@@ -107,6 +113,11 @@ export interface Student {
   fotoUrl?: string;
   pekerjaanAyah?: string;
   pekerjaanIbu?: string;
+  alamatOrtuJalan?: string;
+  alamatOrtuDesa?: string;
+  alamatOrtuKecamatan?: string;
+  alamatOrtuKabupaten?: string;
+  alamatOrtuProvinsi?: string;
   namaWali?: string;
   pekerjaanWali?: string;
   alamatWali?: string;
@@ -114,6 +125,65 @@ export interface Student {
   sekolahAsal?: string;
   diterimaKelas?: string;
   diterimaTanggal?: string;
+  bukuInduk?: BukuIndukProfile;
+}
+
+export interface BukuIndukProfile {
+  namaPanggilan?: string;
+  kewarganegaraan?: string;
+  anakKe?: string;
+  jumlahSaudaraKandung?: string;
+  jumlahSaudaraTiri?: string;
+  jumlahSaudaraAngkat?: string;
+  anakYatim?: string;
+  bahasaSehariHari?: string;
+  tinggalDengan?: string;
+  jarakKeSekolah?: string;
+  transportasi?: string;
+  golonganDarah?: string;
+  penyakitPernahDiderita?: string;
+  kelainanJasmani?: string;
+  tinggiBadan?: string;
+  beratBadan?: string;
+  asalTkPaud?: string;
+  tanggalNoSttbSebelumnya?: string;
+  lamaBelajarSebelumnya?: string;
+  pindahanDariSekolah?: string;
+  alasanPindah?: string;
+  ttlAyah?: string;
+  agamaAyah?: string;
+  kewarganegaraanAyah?: string;
+  pendidikanAyah?: string;
+  penghasilanAyah?: string;
+  alamatAyah?: string;
+  teleponAyah?: string;
+  statusAyah?: string;
+  ttlIbu?: string;
+  agamaIbu?: string;
+  kewarganegaraanIbu?: string;
+  pendidikanIbu?: string;
+  penghasilanIbu?: string;
+  alamatIbu?: string;
+  teleponIbu?: string;
+  statusIbu?: string;
+  ttlWali?: string;
+  agamaWali?: string;
+  kewarganegaraanWali?: string;
+  pendidikanWali?: string;
+  penghasilanWali?: string;
+  teleponWali?: string;
+  hubunganWali?: string;
+  hobiKesenian?: string;
+  hobiOlahraga?: string;
+  hobiOrganisasi?: string;
+  hobiLain?: string;
+  beasiswa?: string;
+  tanggalMeninggalkan?: string;
+  alasanMeninggalkan?: string;
+  tamatBelajarTanggal?: string;
+  noIjazahSttb?: string;
+  melanjutkanKe?: string;
+  catatanKhusus?: string;
 }
 
 export interface ClassData {
@@ -166,6 +236,14 @@ export interface AcademicScore {
   pts?: number;
   pas?: number;
   praktik?: number;
+  // Input Nilai Kurikulum Merdeka (Sumatif TP, Lingkup Materi, Sumatif Akhir Semester)
+  tpScores?: Record<string, number | undefined>;
+  lmScores?: Record<string, number | undefined>;
+  sasNonTes?: number;
+  sasTes?: number;
+  naSumatifTp?: number;
+  naSumatifLm?: number;
+  naSumatifSas?: number;
   jumlahNilai?: number;
   nilaiAkhir: number;
   predikat: 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Bimbingan';
@@ -177,11 +255,13 @@ export interface AcademicScore {
 
 export interface Extracurricular {
   id: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa: string;
   kelas: ClassLevel;
   semester: SemesterType;
   tahunPelajaran: string;
+  slotIndex?: 1 | 2 | 3 | 4 | 5;
   jenisEkstrakurikuler: string;
   predikat: 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Bimbingan';
   keterangan: string;
@@ -189,6 +269,7 @@ export interface Extracurricular {
 
 export interface Attendance {
   id: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa: string;
   kelas: ClassLevel;
@@ -202,6 +283,7 @@ export interface Attendance {
 
 export interface TeacherNote {
   id: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa: string;
   kelas: ClassLevel;
@@ -241,6 +323,7 @@ export interface P5DimensionItem {
 export interface P5Score {
   id: string;
   idProjek: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa: string;
   kelas: ClassLevel;
@@ -264,6 +347,7 @@ export interface UserAccount {
 export interface PiagamAward {
   idPiagam: string;
   nomorPiagam: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa: string;
   kelas: ClassLevel;
@@ -281,6 +365,7 @@ export interface PiagamAward {
 
 export interface StudentDecision {
   id?: string;
+  idSiswa?: string;
   nisn: string;
   namaSiswa?: string;
   kelas: ClassLevel;
@@ -290,6 +375,38 @@ export interface StudentDecision {
   naikKelas: string;
   tinggalKelas: string;
   keteranganTambahan?: string;
+}
+
+export interface KktpRangeItem {
+  id: 'sangat_baik' | 'baik' | 'cukup' | 'perlu_bimbingan';
+  min: number;
+  max: number;
+  predikat: 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Bimbingan';
+  labelPredikat: string;
+  kalimatAwal: string;
+}
+
+export interface BobotNilaiRapor {
+  namaPenilaianTp: 'SUMATIF TUJUAN PEMBELAJARAN' | 'FORMATIF';
+  bobotTp: number;
+  bobotLm: number;
+  bobotSas: number;
+}
+
+export interface KkmGlobalSettings {
+  deskripsiDenganRentangPredikat: boolean;
+  deskripsiDiawaliNamaPanggilan: boolean;
+  bobot: BobotNilaiRapor;
+  bobotPerMapel?: Record<string, BobotNilaiRapor>;
+  kktpRanges: KktpRangeItem[];
+  seniPilihanAktif: {
+    seniMusik: boolean;
+    seniRupa: boolean;
+    seniTeater: boolean;
+    seniTari: boolean;
+  };
+  muatanLokalCount: number;
+  muatanLokalNames: string[];
 }
 
 export interface DatabaseState {
@@ -310,6 +427,8 @@ export interface DatabaseState {
   users: UserAccount[];
   piagam?: PiagamAward[];
   keputusanSiswa?: StudentDecision[];
+  lingkupMateriTitles?: Record<string, Record<string, string>>;
+  kkmSettings?: KkmGlobalSettings;
 }
 
 export function getFaseFromKelas(kelas: ClassLevel | string): FaseType {

@@ -14,7 +14,9 @@ import {
   Check,
   ExternalLink,
   FileDown,
-  AlertCircle
+  AlertCircle,
+  RefreshCw,
+  Database
 } from 'lucide-react';
 import { usePWA } from '../../hooks/usePWA';
 import { useApp } from '../../context/AppContext';
@@ -33,8 +35,12 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
     isInstalled,
     isInIframe,
     isOfflineReady,
+    isStandaloneFile,
+    offlineStatus,
+    isPreparingOffline,
     isIOS,
-    triggerInstall
+    triggerInstall,
+    prepareOfflineMode
   } = usePWA();
   const [activeTab, setActiveTab] = useState<'chrome' | 'edge' | 'offline_guide' | 'share_other' | 'make_exe'>('chrome');
   const [copiedLink, setCopiedLink] = useState(false);
@@ -43,6 +49,21 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
   const [isDownloadingOffline, setIsDownloadingOffline] = useState(false);
 
   if (!isOpen) return null;
+
+  const handlePrepareOffline = async () => {
+    setInstallInfoMessage(null);
+    const status = await prepareOfflineMode(true);
+    if (status.swActive || status.cachedAssetsCount > 0 || status.isStandaloneFile) {
+      setInstallSuccessMessage(
+        `Mode Offline Papua Pedalaman siap! ${status.cachedAssetsCount} aset tersimpan di cache${status.hasOfflineBundleCached ? ' termasuk paket Flashdisk (.html)' : ''}${status.persisted ? ' dengan penyimpanan permanen anti-hapus aktif' : ''}.`
+      );
+      showSaveNotification('Cache Offline Papua Pedalaman berhasil disiapkan & dikunci di perangkat ini!');
+    } else {
+      setInstallInfoMessage(
+        'Cache browser sedang disiapkan. Untuk jaminan 100% tanpa internet di pedalaman, silakan klik tombol "UNDUH OFFLINE (.HTML)" dan simpan file-nya ke laptop/flashdisk.'
+      );
+    }
+  };
 
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -180,21 +201,70 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
             </div>
           )}
 
-          {/* Highlight Offline Box */}
+          {/* Highlight Offline Box: Khusus Papua Pedalaman */}
           <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl p-4 text-xs text-emerald-950 flex items-start gap-3">
             <WifiOff size={22} className="text-emerald-700 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <h4 className="font-bold text-emerald-900 text-sm">
-                Keuntungan Mode OFFLINE (Tanpa Internet) di Laptop:
-              </h4>
+            <div className="space-y-1.5 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-bold text-emerald-900 text-sm">
+                  Mode Offline Khusus Papua Pedalaman (Tanpa Sinyal / Listrik Padam):
+                </h4>
+                <button
+                  type="button"
+                  onClick={handlePrepareOffline}
+                  disabled={isPreparingOffline}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw size={12} className={isPreparingOffline ? 'animate-spin' : ''} />
+                  <span>{isPreparingOffline ? 'Menyimpan Cache...' : 'Siapkan & Kunci Cache Offline'}</span>
+                </button>
+              </div>
               <p className="text-emerald-800 leading-relaxed">
-                Di daerah pedalaman seperti Balil - Oksibil, koneksi internet sering tidak stabil atau padam listrik. Dengan memasang aplikasi ini di laptop:
+                Dirancang khusus untuk sekolah di distrik &amp; kampung pedalaman Papua (seperti Balil - Oksibil) agar tetap lancar saat tidak ada jaringan internet sama sekali:
               </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <div className="bg-white/85 rounded-lg p-2 border border-emerald-200/80 flex items-center gap-2">
+                  <CheckCircle2 size={14} className={isOfflineReady || isStandaloneFile ? 'text-emerald-600 shrink-0' : 'text-amber-500 shrink-0'} />
+                  <div>
+                    <div className="font-bold text-[11px] text-emerald-950">Cache Aplikasi</div>
+                    <div className="text-[10px] text-emerald-700">
+                      {isStandaloneFile
+                        ? 'File Portabel Offline'
+                        : offlineStatus?.swActive || isOfflineReady
+                        ? `Aktif (${offlineStatus?.cachedAssetsCount ?? 0} berkas)`
+                        : 'Klik Siapkan Cache'}
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white/85 rounded-lg p-2 border border-emerald-200/80 flex items-center gap-2">
+                  <Database size={14} className={offlineStatus?.indexedDbReady ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                  <div>
+                    <div className="font-bold text-[11px] text-emerald-950">Simpan Lokal Aman</div>
+                    <div className="text-[10px] text-emerald-700">
+                      {offlineStatus?.persisted
+                        ? 'Permanen Anti-Hapus'
+                        : 'LocalStorage + IndexedDB'}
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white/85 rounded-lg p-2 border border-emerald-200/80 flex items-center gap-2">
+                  <FileDown size={14} className={offlineStatus?.hasOfflineBundleCached || isStandaloneFile ? 'text-emerald-600 shrink-0' : 'text-sky-600 shrink-0'} />
+                  <div>
+                    <div className="font-bold text-[11px] text-emerald-950">Paket Flashdisk (.html)</div>
+                    <div className="text-[10px] text-emerald-700">
+                      {isStandaloneFile
+                        ? 'Sedang Dibuka Lokal'
+                        : offlineStatus?.hasOfflineBundleCached
+                        ? 'Tersimpan Siap Ekspor'
+                        : 'Unduh di tombol biru'}
+                    </div>
+                  </div>
+                </div>
+              </div>
               <ul className="list-disc list-inside space-y-0.5 text-emerald-900 font-medium pt-1">
-                <li>Bisa mengisi nilai seluruh mata pelajaran tanpa kuota/sinyal.</li>
-                <li>Bisa mencetak rapor peserta didik dan rapor P5 langsung ke printer atau file PDF.</li>
-                <li>Semua data otomatis tersimpan di laptop dan tidak akan hilang.</li>
-                <li>Bisa melakukan Backup database ke file untuk dicadangkan di flashdisk.</li>
+                <li><strong>Tanpa Kuota/Sinyal:</strong> Input nilai, deskripsi TP, P5, Piagam &amp; Buku Induk berjalan 100% di laptop.</li>
+                <li><strong>Cetak Rapor Langsung:</strong> Cetak 6 halaman rapor Sem 1 &amp; 2 langsung ke printer atau Simpan PDF.</li>
+                <li><strong>Portabel Flashdisk:</strong> Gunakan tombol <em>UNDUH OFFLINE (.HTML)</em> untuk disalin ke laptop guru lain tanpa internet.</li>
               </ul>
             </div>
           </div>

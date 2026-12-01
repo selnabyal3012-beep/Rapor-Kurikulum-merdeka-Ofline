@@ -8,13 +8,216 @@ import {
   Attendance,
   TeacherNote,
   Extracurricular,
-  StudentDecision
+  StudentDecision,
+  Subject
 } from '../types';
 import {
   generateReportDescriptionFromTP,
+  getMatchedTpsForSubjectAndStudent,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
   calculateScoreSummaryFromFreeInputs,
-  SCORE_INPUT_FIELDS
+  getPredikatFromScore,
+  getCapaianFromScore,
+  formatStudentCallName,
+  resolveLingkupMateriTitles,
+  SCORE_INPUT_FIELDS,
+  matchesCanonicalSubject,
+  isAgamaSubjectName,
+  isPancasilaSubjectName,
+  isPjokSubjectName,
+  isIpasSubjectName,
+  normalizeSubjectKey
 } from './tpDescriptionHelper';
+
+export function isRemovedSeniSubjectName(name?: string): boolean {
+  const n = normalizeSubjectKey(name);
+  if (!n) return false;
+  return n.includes('seni') && n.includes('budaya');
+}
+
+export function getCanonicalSubjectSlug(mapelName: string): string {
+  const norm = normalizeSubjectKey(mapelName);
+  if (!norm) return 'MAPEL';
+
+  if (isAgamaSubjectName(norm)) {
+    const religions = ['islam', 'kristen', 'protestan', 'katolik', 'hindu', 'buddha', 'budha', 'khonghucu', 'konghucu'];
+    const rel = religions.find((r) => norm.includes(r));
+    return rel ? `PAI_${rel.toUpperCase()}` : 'PAI';
+  }
+  if (isPancasilaSubjectName(norm)) return 'PPKN';
+  if (isPjokSubjectName(norm)) return 'PJOK';
+  if (isIpasSubjectName(norm)) return 'IPAS';
+  if (norm === 'bahasa indonesia') return 'BIND';
+  if (norm === 'matematika') return 'MTK';
+  if (norm === 'bahasa inggris') return 'BING';
+  if (norm === 'seni musik') return 'SENI_MUSIK';
+  if (norm === 'seni rupa') return 'SENI_RUPA';
+  if (norm === 'seni teater') return 'SENI_TEATER';
+  if (norm === 'seni tari') return 'SENI_TARI';
+
+  const slug = norm
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return slug || 'MAPEL';
+}
+
+export function buildUniqueScoreId(
+  studentKey: string,
+  mapelName: string,
+  semester: string
+): string {
+  const cleanStudent = (studentKey || 'SISWA').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanSem = (semester || 'Ganjil').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `N_${cleanStudent}_${getCanonicalSubjectSlug(mapelName)}_${cleanSem}`;
+}
+
+const ACTIVE_SENI_PILIHAN_CATALOG = [
+  { key: 'seniMusik' as const, kode: 'SENI-MUSIK', nama: 'Seni Musik' },
+  { key: 'seniRupa' as const, kode: 'SENI-RUPA', nama: 'Seni Rupa' },
+  { key: 'seniTeater' as const, kode: 'SENI-TEATER', nama: 'Seni Teater' },
+  { key: 'seniTari' as const, kode: 'SENI-TARI', nama: 'Seni Tari' }
+];
+
+export function sanitizeDatabaseSubjectsAndScores(prevDb: DatabaseState): DatabaseState {
+  let changed = false;
+
+  // 1. Pastikan kkmSettings memiliki keempat opsi Seni Pilihan (Seni Musik, Seni Rupa, Seni Teater, Seni Tari)
+  let nextKkmSettings = prevDb.kkmSettings;
+  if (nextKkmSettings?.seniPilihanAktif && nextKkmSettings.seniPilihanAktif.seniTari === undefined) {
+    nextKkmSettings = {
+      ...nextKkmSettings,
+      seniPilihanAktif: {
+        seniMusik: nextKkmSettings.seniPilihanAktif.seniMusik ?? true,
+        seniRupa: nextKkmSettings.seniPilihanAktif.seniRupa ?? true,
+        seniTeater: nextKkmSettings.seniPilihanAktif.seniTeater ?? true,
+        seniTari: true
+      }
+    };
+    changed = true;
+  }
+
+  // 2. Hapus "Seni dan Budaya (...)" dari daftar mataPelajaran
+  const rawMapels = prevDb.mataPelajaran || [];
+  const removedCombined = rawMapels.find((m) => isRemovedSeniSubjectName(m.mataPelajaran));
+  let filteredMapels: Subject[] = rawMapels.filter((m) => !isRemovedSeniSubjectName(m.mataPelajaran));
+  if (filteredMapels.length !== rawMapels.length) {
+    changed = true;
+  }
+
+  // Pastikan opsi Seni Pilihan yang aktif (termasuk Seni Tari bila belum dinonaktifkan) terpasang rapi sebelum PJOK
+  const seniPrefs = nextKkmSettings?.seniPilihanAktif || {
+    seniMusik: true,
+    seniRupa: true,
+    seniTeater: true,
+    seniTari: true
+  };
+  const missingEnabledSeni = ACTIVE_SENI_PILIHAN_CATALOG.filter((def) => {
+    const isEnabled = seniPrefs[def.key] ?? true;
+    const alreadyExists = filteredMapels.some(
+      (m) => normalizeSubjectKey(m.mataPelajaran) === def.nama.toLowerCase()
+    );
+    return isEnabled && !alreadyExists;
+  });
+
+  if (rawMapels.length > 0 && (removedCombined || missingEnabledSeni.some((d) => d.key === 'seniTari'))) {
+    const toInsert: Subject[] = missingEnabledSeni.map((def) => ({
+      kode: def.kode,
+      mataPelajaran: def.nama,
+      kelompok: 'Pilihan',
+      urutan: 0,
+      kkm: removedCombined?.kkm ?? 75
+    }));
+    if (toInsert.length > 0) {
+      const afterSeniIdx = filteredMapels.findIndex(
+        (m) => isPjokSubjectName(m.mataPelajaran) || normalizeSubjectKey(m.mataPelajaran) === 'bahasa inggris' || m.kelompok === 'Muatan Lokal'
+      );
+      if (afterSeniIdx >= 0) {
+        filteredMapels = [
+          ...filteredMapels.slice(0, afterSeniIdx),
+          ...toInsert,
+          ...filteredMapels.slice(afterSeniIdx)
+        ];
+      } else {
+        filteredMapels = [...filteredMapels, ...toInsert];
+      }
+      changed = true;
+    }
+  }
+
+  // Pastikan Seni Musik, Seni Rupa, Seni Teater, Seni Tari berkelompok 'Pilihan' dan urutan rapi
+  const normalizedMapels = filteredMapels.map((m, idx) => {
+    const norm = normalizeSubjectKey(m.mataPelajaran);
+    const isSeniPilihan =
+      norm === 'seni musik' || norm === 'seni rupa' || norm === 'seni teater' || norm === 'seni tari';
+    const nextKelompok = isSeniPilihan ? 'Pilihan' : m.kelompok;
+    const nextUrutan = idx + 1;
+    if (m.kelompok !== nextKelompok || m.urutan !== nextUrutan) {
+      changed = true;
+      return { ...m, kelompok: nextKelompok, urutan: nextUrutan };
+    }
+    return m;
+  });
+
+  // 3. Bersihkan Tujuan Pembelajaran yang mengacu pada Seni dan Budaya
+  const rawTps = prevDb.tujuanPembelajaran || [];
+  const normalizedTps = rawTps.map((tp) => {
+    const norm = normalizeSubjectKey(tp.mataPelajaran);
+    if (norm.includes('seni') && norm.includes('budaya')) {
+      changed = true;
+      return { ...tp, mataPelajaran: 'Seni Rupa' };
+    }
+    return tp;
+  });
+
+  // 4. Perbaiki tabrakan idNilai (N_..._Pendid_...) dan bersihkan Seni dan Budaya pada nilaiAkademik
+  const rawNilai = prevDb.nilaiAkademik || [];
+  const seenIds = new Set<string>();
+  const normalizedNilai = rawNilai.map((n) => {
+      let nextMapel = n.mataPelajaran;
+      const norm = normalizeSubjectKey(nextMapel);
+      if (norm.includes('seni') && norm.includes('budaya')) {
+        nextMapel = 'Seni Rupa';
+        changed = true;
+      }
+
+      const studentKey = n.idSiswa || n.nisn || n.namaSiswa || 'SISWA';
+      const canonicalId = buildUniqueScoreId(studentKey, nextMapel, n.semester);
+      const hasLegacyCollidingPrefix =
+        !n.idNilai ||
+        n.idNilai.startsWith('N_') ||
+        n.idNilai.startsWith('GS_N_') ||
+        seenIds.has(n.idNilai);
+
+      let nextId = hasLegacyCollidingPrefix ? canonicalId : n.idNilai;
+      if (seenIds.has(nextId)) {
+        let suffix = 2;
+        while (seenIds.has(`${canonicalId}_${suffix}`)) {
+          suffix++;
+        }
+        nextId = `${canonicalId}_${suffix}`;
+      }
+      seenIds.add(nextId);
+
+      if (nextId !== n.idNilai || nextMapel !== n.mataPelajaran) {
+        changed = true;
+        return { ...n, idNilai: nextId, mataPelajaran: nextMapel };
+      }
+      return n;
+    });
+  if (normalizedNilai.length !== rawNilai.length) changed = true;
+
+  if (!changed) return prevDb;
+
+  return {
+    ...prevDb,
+    kkmSettings: nextKkmSettings,
+    mataPelajaran: normalizedMapels,
+    tujuanPembelajaran: normalizedTps,
+    nilaiAkademik: normalizedNilai
+  };
+}
 
 export function isPlaceholderNisn(nisn?: string): boolean {
   const clean = (nisn || '').trim().toLowerCase();
@@ -22,8 +225,8 @@ export function isPlaceholderNisn(nisn?: string): boolean {
 }
 
 export function matchesStudentScore(
-  score: Pick<AcademicScore, 'idSiswa' | 'nisn'>,
-  student: Pick<Student, 'idSiswa' | 'nisn'>
+  score: { idSiswa?: string; nisn?: string; namaSiswa?: string; kelas?: string },
+  student: Pick<Student, 'idSiswa' | 'nisn' | 'namaSiswa'> & { kelas?: string }
 ): boolean {
   if (score.idSiswa && student.idSiswa) {
     return score.idSiswa === student.idSiswa;
@@ -31,12 +234,20 @@ export function matchesStudentScore(
   if (!isPlaceholderNisn(score.nisn) && !isPlaceholderNisn(student.nisn)) {
     return score.nisn === student.nisn;
   }
+  if (score.namaSiswa && student.namaSiswa) {
+    const sameName = score.namaSiswa.trim().toLowerCase() === student.namaSiswa.trim().toLowerCase();
+    if (!sameName) return false;
+    if (score.kelas && student.kelas) {
+      return score.kelas === student.kelas;
+    }
+    return true;
+  }
   return false;
 }
 
 export function matchesStudentRecord(
-  rec: { idSiswa?: string; nisn?: string; namaSiswa?: string },
-  student: Pick<Student, 'idSiswa' | 'nisn' | 'namaSiswa'>
+  rec: { idSiswa?: string; nisn?: string; namaSiswa?: string; kelas?: string },
+  student: Pick<Student, 'idSiswa' | 'nisn' | 'namaSiswa'> & { kelas?: string }
 ): boolean {
   if (rec.idSiswa && student.idSiswa) {
     return rec.idSiswa === student.idSiswa;
@@ -45,14 +256,19 @@ export function matchesStudentRecord(
     return rec.nisn === student.nisn;
   }
   if (rec.namaSiswa && student.namaSiswa) {
-    return rec.namaSiswa.trim().toLowerCase() === student.namaSiswa.trim().toLowerCase();
+    const sameName = rec.namaSiswa.trim().toLowerCase() === student.namaSiswa.trim().toLowerCase();
+    if (!sameName) return false;
+    if (rec.kelas && student.kelas) {
+      return rec.kelas === student.kelas;
+    }
+    return true;
   }
   return false;
 }
 
 /**
- * Ensures all students in DatabaseState have non-empty, unique idSiswa and nisn values
- * so students without NISN (e.g. '-', '_', '') never overwrite each other's scores/data.
+ * Ensures all students in DatabaseState have non-empty, unique idSiswa and nisn values,
+ * and backfills idSiswa + canonical nisn + namaSiswa across every student-related collection.
  */
 export function ensureUniqueStudentNisns(prevDb: DatabaseState): DatabaseState {
   const siswaRaw = prevDb.siswa || [];
@@ -60,14 +276,10 @@ export function ensureUniqueStudentNisns(prevDb: DatabaseState): DatabaseState {
   const usedNisns = new Set<string>();
   let placeholderCount = 0;
 
-  // Count how many students have placeholder/duplicate NISNs
-  const rawNisnCounts = new Map<string, number>();
   siswaRaw.forEach((s) => {
     const key = (s.nisn || '').trim();
     if (isPlaceholderNisn(key)) {
       placeholderCount++;
-    } else {
-      rawNisnCounts.set(key, (rawNisnCounts.get(key) || 0) + 1);
     }
   });
 
@@ -96,64 +308,121 @@ export function ensureUniqueStudentNisns(prevDb: DatabaseState): DatabaseState {
     return s;
   });
 
-  if (!changed) {
-    return prevDb;
-  }
-
-  // If multiple students previously shared a placeholder NISN (like '-'), drop collided orphan
-  // placeholder score records so one student's scores are not copied to all other students.
   const singlePlaceholderStudent =
     placeholderCount === 1
       ? fixedSiswa.find((_, i) => isPlaceholderNisn(siswaRaw[i]?.nisn))
       : undefined;
 
-  const remapPlaceholderNisn = (recNisn: string) => {
-    if (!isPlaceholderNisn(recNisn)) return recNisn;
-    return singlePlaceholderStudent ? singlePlaceholderStudent.nisn : null;
+  const findUniqueStudentByName = (nama?: string, kelas?: string): Student | undefined => {
+    const cleanName = (nama || '').trim().toLowerCase();
+    if (!cleanName) return undefined;
+    const matchesByClass = kelas
+      ? fixedSiswa.filter(
+          (s) => s.namaSiswa.trim().toLowerCase() === cleanName && s.kelas === kelas
+        )
+      : [];
+    if (matchesByClass.length === 1) return matchesByClass[0];
+    const allMatches = fixedSiswa.filter((s) => s.namaSiswa.trim().toLowerCase() === cleanName);
+    return allMatches.length === 1 ? allMatches[0] : undefined;
   };
 
+  const resolveLinkedStudent = (rec: {
+    idSiswa?: string;
+    nisn?: string;
+    namaSiswa?: string;
+    kelas?: string;
+  }): { matched?: Student; drop: boolean } => {
+    if (rec.idSiswa) {
+      const byId = fixedSiswa.find((s) => s.idSiswa === rec.idSiswa);
+      if (byId) return { matched: byId, drop: false };
+    }
+    if (!isPlaceholderNisn(rec.nisn)) {
+      const byNisn = fixedSiswa.find((s) => s.nisn === rec.nisn);
+      if (byNisn) return { matched: byNisn, drop: false };
+    }
+    const byName = findUniqueStudentByName(rec.namaSiswa, rec.kelas);
+    if (byName) return { matched: byName, drop: false };
+    if (isPlaceholderNisn(rec.nisn)) {
+      if (singlePlaceholderStudent) {
+        return { matched: singlePlaceholderStudent, drop: false };
+      }
+      return { drop: true };
+    }
+    return { drop: false };
+  };
+
+  let collectionsChanged = false;
+
   const fixedNilai = (prevDb.nilaiAkademik || []).reduce<AcademicScore[]>((acc, n) => {
-    if (n.idSiswa) {
-      const matched = fixedSiswa.find((s) => s.idSiswa === n.idSiswa);
-      if (matched) {
-        acc.push({ ...n, nisn: matched.nisn, namaSiswa: matched.namaSiswa });
+    const { matched, drop } = resolveLinkedStudent(n);
+    if (drop) {
+      collectionsChanged = true;
+      return acc;
+    }
+    if (matched) {
+      if (n.idSiswa !== matched.idSiswa || n.nisn !== matched.nisn || n.namaSiswa !== matched.namaSiswa) {
+        collectionsChanged = true;
+        acc.push({ ...n, idSiswa: matched.idSiswa, nisn: matched.nisn, namaSiswa: matched.namaSiswa });
         return acc;
       }
     }
-    if (isPlaceholderNisn(n.nisn)) {
-      const remapped = remapPlaceholderNisn(n.nisn);
-      if (!remapped) return acc;
-      acc.push({ ...n, nisn: remapped, idSiswa: singlePlaceholderStudent?.idSiswa });
-      return acc;
-    }
-    const matchedByNisn = fixedSiswa.find((s) => s.nisn === n.nisn);
-    acc.push(matchedByNisn ? { ...n, idSiswa: matchedByNisn.idSiswa } : n);
+    acc.push(n);
     return acc;
   }, []);
 
-  const remapCollection = <T extends { nisn: string }>(list: T[] | undefined): T[] =>
+  const remapCollection = <T extends { idSiswa?: string; nisn: string; namaSiswa?: string; kelas?: string }>(
+    list: T[] | undefined
+  ): T[] =>
     (list || []).reduce<T[]>((acc, item) => {
-      if (isPlaceholderNisn(item.nisn)) {
-        const remapped = remapPlaceholderNisn(item.nisn);
-        if (!remapped) return acc;
-        acc.push({ ...item, nisn: remapped });
+      const { matched, drop } = resolveLinkedStudent(item);
+      if (drop) {
+        collectionsChanged = true;
         return acc;
+      }
+      if (matched) {
+        const nextNama = item.namaSiswa !== undefined ? matched.namaSiswa : item.namaSiswa;
+        if (
+          item.idSiswa !== matched.idSiswa ||
+          item.nisn !== matched.nisn ||
+          (item.namaSiswa !== undefined && item.namaSiswa !== matched.namaSiswa)
+        ) {
+          collectionsChanged = true;
+          acc.push({
+            ...item,
+            idSiswa: matched.idSiswa,
+            nisn: matched.nisn,
+            ...(item.namaSiswa !== undefined ? { namaSiswa: nextNama } : {})
+          });
+          return acc;
+        }
       }
       acc.push(item);
       return acc;
     }, []);
 
-  return {
-    ...prevDb,
-    siswa: fixedSiswa,
-    nilaiAkademik: fixedNilai,
-    kehadiran: remapCollection(prevDb.kehadiran),
-    catatanWali: remapCollection(prevDb.catatanWali),
-    ekstrakurikuler: remapCollection(prevDb.ekstrakurikuler),
-    keputusanSiswa: remapCollection(prevDb.keputusanSiswa),
-    piagam: remapCollection(prevDb.piagam),
-    p5Nilai: remapCollection(prevDb.p5Nilai)
-  };
+  const fixedKehadiran = remapCollection(prevDb.kehadiran);
+  const fixedCatatan = remapCollection(prevDb.catatanWali);
+  const fixedEkskul = remapCollection(prevDb.ekstrakurikuler);
+  const fixedKeputusan = remapCollection(prevDb.keputusanSiswa);
+  const fixedPiagam = remapCollection(prevDb.piagam);
+  const fixedP5Nilai = remapCollection(prevDb.p5Nilai);
+
+  const baseResult =
+    !changed && !collectionsChanged
+      ? prevDb
+      : {
+          ...prevDb,
+          siswa: fixedSiswa,
+          nilaiAkademik: fixedNilai,
+          kehadiran: fixedKehadiran,
+          catatanWali: fixedCatatan,
+          ekstrakurikuler: fixedEkskul,
+          keputusanSiswa: fixedKeputusan,
+          piagam: fixedPiagam,
+          p5Nilai: fixedP5Nilai
+        };
+
+  return sanitizeDatabaseSubjectsAndScores(baseResult);
 }
 
 /**
@@ -306,13 +575,58 @@ export function syncStudentRelations(
           ((n.idSiswa && n.idSiswa === student.idSiswa) ||
             (!isPlaceholderNisn(n.nisn) &&
               (n.nisn === effectivePrevNisn || n.nisn === previousNisn || n.nisn === targetNisn))) &&
-          n.mataPelajaran === m.mataPelajaran &&
+          matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
           n.semester === sem
       );
 
       if (existingIdx >= 0) {
         // Update informasi siswa jika berubah; jangan timpa atau buat nilai otomatis
         const existing = nilaiList[existingIdx];
+        const callName = formatStudentCallName(student.namaSiswa, student.bukuInduk?.namaPanggilan);
+        if (hasKurikulumMerdekaInputs(existing)) {
+          const matchedTps = getMatchedTpsForSubjectAndStudent(
+            m.mataPelajaran,
+            student.kelas,
+            prevDb.tujuanPembelajaran,
+            student.agama
+          );
+          const lmTitles = resolveLingkupMateriTitles(
+            prevDb.lingkupMateriTitles,
+            student.kelas,
+            m.mataPelajaran,
+            student.agama
+          );
+          const km = calculateKurikulumMerdekaScores(
+            existing,
+            matchedTps,
+            m.mataPelajaran,
+            lmTitles,
+            prevDb.kkmSettings,
+            callName
+          );
+          const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
+          nilaiList[existingIdx] = {
+            ...existing,
+            idSiswa: student.idSiswa,
+            nisn: targetNisn,
+            namaSiswa: student.namaSiswa,
+            kelas: student.kelas,
+            kkm: m.kkm ?? existing.kkm ?? 75,
+            naSumatifTp: km.naSumatifTp,
+            naSumatifLm: km.naSumatifLm,
+            naSumatifSas: km.naSumatifSas,
+            jumlahNilai: km.jumlahNilai,
+            nilaiAkhir: finalNa,
+            predikat: getPredikatFromScore(finalNa, prevDb.kkmSettings?.kktpRanges),
+            capaianKompetensi: getCapaianFromScore(finalNa, prevDb.kkmSettings?.kktpRanges),
+            deskripsiRapor: km.deskripsiRapor || existing.deskripsiRapor,
+            deskripsiTercapai: km.deskripsiTercapai || existing.deskripsiTercapai,
+            deskripsiPerluPeningkatan:
+              km.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan
+          };
+          return;
+        }
+
         const summary = calculateScoreSummaryFromFreeInputs(existing, SCORE_INPUT_FIELDS);
         const effectiveNA = summary.filledCount > 0 ? summary.nilaiAkhir : existing.nilaiAkhir;
         const hasScore = summary.filledCount > 0 || effectiveNA > 0;
@@ -325,7 +639,9 @@ export function syncStudentRelations(
                 effectiveNA,
                 prevDb.tujuanPembelajaran,
                 student.namaSiswa,
-                student.agama
+                student.agama,
+                prevDb.kkmSettings,
+                student.bukuInduk?.namaPanggilan
               )
             : null;
 
@@ -353,20 +669,43 @@ export function syncStudentRelations(
     });
   });
 
+  const isOwnedByStudent = (rec: { idSiswa?: string; nisn?: string; namaSiswa?: string; kelas?: string }): boolean => {
+    if (rec.idSiswa && rec.idSiswa === student.idSiswa) return true;
+    if (
+      !isPlaceholderNisn(rec.nisn) &&
+      (rec.nisn === effectivePrevNisn || rec.nisn === previousNisn || rec.nisn === targetNisn)
+    ) {
+      return true;
+    }
+    const cleanRecName = (rec.namaSiswa || '').trim().toLowerCase();
+    if (!cleanRecName) return false;
+    if (
+      prevStudent &&
+      cleanRecName === prevStudent.namaSiswa.trim().toLowerCase() &&
+      rec.kelas === prevStudent.kelas &&
+      (!rec.idSiswa || rec.idSiswa === student.idSiswa)
+    ) {
+      return true;
+    }
+    if (
+      cleanRecName === student.namaSiswa.trim().toLowerCase() &&
+      rec.kelas === student.kelas &&
+      !rec.idSiswa &&
+      isPlaceholderNisn(rec.nisn)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   // 4. KEHADIRAN (ATTENDANCE)
   const kehadiranList = [...prevDb.kehadiran];
   semesters.forEach((sem) => {
-    const attIdx = kehadiranList.findIndex(
-      (h) =>
-        (h.nisn === effectivePrevNisn ||
-          h.nisn === previousNisn ||
-          h.nisn === targetNisn ||
-          (prevStudent && h.namaSiswa === prevStudent.namaSiswa && h.kelas === prevStudent.kelas)) &&
-        h.semester === sem
-    );
+    const attIdx = kehadiranList.findIndex((h) => isOwnedByStudent(h) && h.semester === sem);
     if (attIdx >= 0) {
       kehadiranList[attIdx] = {
         ...kehadiranList[attIdx],
+        idSiswa: student.idSiswa,
         nisn: targetNisn,
         namaSiswa: student.namaSiswa,
         kelas: student.kelas
@@ -374,6 +713,7 @@ export function syncStudentRelations(
     } else {
       kehadiranList.push({
         id: `ATT_${targetNisn}_${sem}`,
+        idSiswa: student.idSiswa,
         tahunPelajaran: prevDb.sekolah.tahunPelajaran,
         semester: sem,
         kelas: student.kelas,
@@ -390,17 +730,11 @@ export function syncStudentRelations(
   // 5. CATATAN WALI KELAS (TEACHER NOTE)
   const catatanList = [...prevDb.catatanWali];
   semesters.forEach((sem) => {
-    const noteIdx = catatanList.findIndex(
-      (c) =>
-        (c.nisn === effectivePrevNisn ||
-          c.nisn === previousNisn ||
-          c.nisn === targetNisn ||
-          (prevStudent && c.namaSiswa === prevStudent.namaSiswa && c.kelas === prevStudent.kelas)) &&
-        c.semester === sem
-    );
+    const noteIdx = catatanList.findIndex((c) => isOwnedByStudent(c) && c.semester === sem);
     if (noteIdx >= 0) {
       catatanList[noteIdx] = {
         ...catatanList[noteIdx],
+        idSiswa: student.idSiswa,
         nisn: targetNisn,
         namaSiswa: student.namaSiswa,
         kelas: student.kelas
@@ -408,6 +742,7 @@ export function syncStudentRelations(
     } else {
       catatanList.push({
         id: `NOTE_${targetNisn}_${sem}`,
+        idSiswa: student.idSiswa,
         tahunPelajaran: prevDb.sekolah.tahunPelajaran,
         semester: sem,
         kelas: student.kelas,
@@ -423,14 +758,10 @@ export function syncStudentRelations(
   const ekskulList = [...prevDb.ekstrakurikuler];
   for (let i = 0; i < ekskulList.length; i++) {
     const e = ekskulList[i];
-    if (
-      e.nisn === effectivePrevNisn ||
-      e.nisn === previousNisn ||
-      e.nisn === targetNisn ||
-      (prevStudent && e.namaSiswa === prevStudent.namaSiswa && e.kelas === prevStudent.kelas)
-    ) {
+    if (isOwnedByStudent(e)) {
       ekskulList[i] = {
         ...e,
+        idSiswa: student.idSiswa,
         nisn: targetNisn,
         namaSiswa: student.namaSiswa,
         kelas: student.kelas
@@ -439,11 +770,14 @@ export function syncStudentRelations(
   }
   semesters.forEach((sem) => {
     const hasSemEkskul = ekskulList.some(
-      (e) => (e.nisn === targetNisn || e.nisn === effectivePrevNisn) && e.semester === sem
+      (e) =>
+        (e.idSiswa === student.idSiswa || e.nisn === targetNisn || e.nisn === effectivePrevNisn) &&
+        e.semester === sem
     );
     if (!hasSemEkskul) {
       ekskulList.push({
         id: `EKS_${targetNisn}_pramuka_${sem}`,
+        idSiswa: student.idSiswa,
         tahunPelajaran: prevDb.sekolah.tahunPelajaran,
         semester: sem,
         kelas: student.kelas,
@@ -459,23 +793,19 @@ export function syncStudentRelations(
   // 7. KEPUTUSAN SISWA (STUDENT DECISION)
   const keputusanList = [...(prevDb.keputusanSiswa || [])];
   semesters.forEach((sem) => {
-    const decIdx = keputusanList.findIndex(
-      (d) =>
-        (d.nisn === effectivePrevNisn ||
-          d.nisn === previousNisn ||
-          d.nisn === targetNisn ||
-          (prevStudent && d.namaSiswa === prevStudent.namaSiswa && d.kelas === prevStudent.kelas)) &&
-        d.semester === sem
-    );
+    const decIdx = keputusanList.findIndex((d) => isOwnedByStudent(d) && d.semester === sem);
     if (decIdx >= 0) {
       keputusanList[decIdx] = {
         ...keputusanList[decIdx],
+        idSiswa: student.idSiswa,
         nisn: targetNisn,
         namaSiswa: student.namaSiswa,
         kelas: student.kelas
       };
     } else {
       keputusanList.push({
+        id: `DEC_${student.idSiswa}_${student.kelas}_${sem}`,
+        idSiswa: student.idSiswa,
         nisn: targetNisn,
         namaSiswa: student.namaSiswa,
         kelas: student.kelas,
@@ -490,11 +820,8 @@ export function syncStudentRelations(
 
   // 8. PIAGAM & P5 (PROJEK, TAHAPAN, DIMENSI, NILAI CAPAIAN P5)
   const piagamList = (prevDb.piagam || []).map((p) =>
-    p.nisn === effectivePrevNisn ||
-    p.nisn === previousNisn ||
-    p.nisn === targetNisn ||
-    (prevStudent && p.namaSiswa === prevStudent.namaSiswa && p.kelas === prevStudent.kelas)
-      ? { ...p, nisn: targetNisn, namaSiswa: student.namaSiswa, kelas: student.kelas }
+    isOwnedByStudent(p)
+      ? { ...p, idSiswa: student.idSiswa, nisn: targetNisn, namaSiswa: student.namaSiswa, kelas: student.kelas }
       : p
   );
 
@@ -539,23 +866,20 @@ export function syncStudentRelations(
   }
 
   const rawP5NilaiList = (prevDb.p5Nilai || []).map((p) => {
-    const updated =
-      p.nisn === effectivePrevNisn ||
-      p.nisn === previousNisn ||
-      p.nisn === targetNisn ||
-      (prevStudent && p.namaSiswa === prevStudent.namaSiswa && p.kelas === prevStudent.kelas)
-        ? { ...p, nisn: targetNisn, namaSiswa: student.namaSiswa, kelas: student.kelas }
-        : p;
+    const updated = isOwnedByStudent(p)
+      ? { ...p, idSiswa: student.idSiswa, nisn: targetNisn, namaSiswa: student.namaSiswa, kelas: student.kelas }
+      : p;
     return {
       ...updated,
       id: buildUniqueP5ScoreId(updated.idProjek, updated.nisn, updated.dimensi)
     };
   });
 
-  // Deduplikasi p5Nilai berdasarkan kombinasi unik (idProjek, nisn, dimensi)
+  // Deduplikasi p5Nilai berdasarkan kombinasi unik (idProjek, idSiswa/nisn, dimensi)
   const p5UniqueMap = new Map<string, (typeof rawP5NilaiList)[number]>();
   rawP5NilaiList.forEach((p) => {
-    const compositeKey = `${p.idProjek}::${p.nisn}::${(p.dimensi || '').trim().toLowerCase()}`;
+    const ownerKey = p.idSiswa || p.nisn;
+    const compositeKey = `${p.idProjek}::${ownerKey}::${(p.dimensi || '').trim().toLowerCase()}`;
     p5UniqueMap.set(compositeKey, p);
   });
   const p5NilaiList = Array.from(p5UniqueMap.values());
@@ -579,12 +903,16 @@ export function syncStudentRelations(
   projekKelas.forEach((proj) => {
     activeDims.forEach((td) => {
       const existsP5 = p5NilaiList.some(
-        (n) => n.idProjek === proj.idProjek && n.nisn === targetNisn && n.dimensi === td.dimensi
+        (n) =>
+          n.idProjek === proj.idProjek &&
+          (n.idSiswa === student.idSiswa || (!isPlaceholderNisn(n.nisn) && n.nisn === targetNisn)) &&
+          n.dimensi === td.dimensi
       );
       if (!existsP5) {
         p5NilaiList.push({
           id: buildUniqueP5ScoreId(proj.idProjek, targetNisn, td.dimensi),
           idProjek: proj.idProjek,
+          idSiswa: student.idSiswa,
           nisn: targetNisn,
           namaSiswa: student.namaSiswa,
           kelas: student.kelas,
@@ -642,19 +970,23 @@ export function cleanupDeletedStudentRelations(prevDb: DatabaseState, idSiswa: s
     jumlahSiswa: remainingSiswa.filter((s) => s.kelas === k.namaKelas && s.statusSiswa === 'Aktif').length
   }));
 
+  const keepOtherStudent = <T extends { idSiswa?: string; nisn?: string }>(item: T): boolean => {
+    if (item.idSiswa && item.idSiswa === idSiswa) return false;
+    if (!isPlaceholderNisn(targetNisn) && item.nisn === targetNisn) return false;
+    return true;
+  };
+
   return {
     ...prevDb,
     siswa: remainingSiswa,
     kelas: updatedKelas,
-    nilaiAkademik: prevDb.nilaiAkademik.filter(
-      (n) => n.idSiswa !== idSiswa && (isPlaceholderNisn(targetNisn) ? true : n.nisn !== targetNisn)
-    ),
-    kehadiran: prevDb.kehadiran.filter((h) => isPlaceholderNisn(targetNisn) ? true : h.nisn !== targetNisn),
-    catatanWali: prevDb.catatanWali.filter((c) => isPlaceholderNisn(targetNisn) ? true : c.nisn !== targetNisn),
-    ekstrakurikuler: prevDb.ekstrakurikuler.filter((e) => isPlaceholderNisn(targetNisn) ? true : e.nisn !== targetNisn),
-    keputusanSiswa: (prevDb.keputusanSiswa || []).filter((d) => isPlaceholderNisn(targetNisn) ? true : d.nisn !== targetNisn),
-    piagam: (prevDb.piagam || []).filter((p) => isPlaceholderNisn(targetNisn) ? true : p.nisn !== targetNisn),
-    p5Nilai: (prevDb.p5Nilai || []).filter((p) => isPlaceholderNisn(targetNisn) ? true : p.nisn !== targetNisn)
+    nilaiAkademik: prevDb.nilaiAkademik.filter(keepOtherStudent),
+    kehadiran: prevDb.kehadiran.filter(keepOtherStudent),
+    catatanWali: prevDb.catatanWali.filter(keepOtherStudent),
+    ekstrakurikuler: prevDb.ekstrakurikuler.filter(keepOtherStudent),
+    keputusanSiswa: (prevDb.keputusanSiswa || []).filter(keepOtherStudent),
+    piagam: (prevDb.piagam || []).filter(keepOtherStudent),
+    p5Nilai: (prevDb.p5Nilai || []).filter(keepOtherStudent)
   };
 }
 

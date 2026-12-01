@@ -6,9 +6,14 @@ import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { useSaveFeedback } from '../../hooks/useSaveFeedback';
-import * as XLSX from 'xlsx';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
-import { buildUniqueP5ScoreId } from '../../utils/studentSyncHelper';
+import { buildUniqueP5ScoreId, matchesStudentRecord } from '../../utils/studentSyncHelper';
 
 export const P5ScoreSection: React.FC = () => {
   const appContext = useApp();
@@ -31,7 +36,7 @@ export const P5ScoreSection: React.FC = () => {
   const currentProjek = projekKelas.find((p) => p.idProjek === selectedProjekId) || projekKelas[0] || db.p5Projek[0];
   const siswaKelas = db.siswa.filter((s) => s.kelas === selectedKelas);
   const displayedSiswa = filteredStudent
-    ? siswaKelas.filter((s) => s.nisn === filteredStudent.nisn)
+    ? siswaKelas.filter((s) => s.idSiswa === filteredStudent.idSiswa)
     : siswaKelas;
 
   // Pick dimensions to assess (dari db.p5Dimensi atau default 3 dimensi utama)
@@ -68,17 +73,18 @@ export const P5ScoreSection: React.FC = () => {
     const map: Record<string, P5Score> = {};
     siswaKelas.forEach((s) => {
       targetDimensiList.forEach((td) => {
-        const key = `${s.nisn}_${td.dimensi}`;
+        const key = `${s.idSiswa}_${td.dimensi}`;
         const match = db.p5Nilai.find(
-          (n) => n.idProjek === projId && n.nisn === s.nisn && n.dimensi === td.dimensi
+          (n) => n.idProjek === projId && matchesStudentRecord(n, s) && n.dimensi === td.dimensi
         );
         if (match) {
-          map[key] = { ...match, namaSiswa: s.namaSiswa, kelas: selectedKelas };
+          map[key] = { ...match, idSiswa: s.idSiswa, nisn: s.nisn, namaSiswa: s.namaSiswa, kelas: selectedKelas };
         } else {
           const cap: P5Predicate = 'BSH';
           map[key] = {
             id: buildUniqueP5ScoreId(projId, s.nisn, td.dimensi),
             idProjek: projId,
+            idSiswa: s.idSiswa,
             nisn: s.nisn,
             namaSiswa: s.namaSiswa,
             kelas: selectedKelas,
@@ -95,7 +101,7 @@ export const P5ScoreSection: React.FC = () => {
     return map;
   };
 
-  // Local state map: [studentNisn_dimension] -> P5Score
+  // Local state map: [studentId_dimension] -> P5Score
   const [scores, setScores] = useState<Record<string, P5Score>>(() => buildP5ScoresMap(selectedProjekId));
 
   useEffect(() => {
@@ -107,12 +113,14 @@ export const P5ScoreSection: React.FC = () => {
     setScores(buildP5ScoresMap(projId));
   };
 
-  const getFallbackScore = (nisn: string, dim: string): P5Score => {
-    const s = siswaKelas.find((x) => x.nisn === nisn);
+  const getFallbackScore = (idSiswa: string, dim: string): P5Score => {
+    const s = siswaKelas.find((x) => x.idSiswa === idSiswa);
+    const nisn = s?.nisn || idSiswa;
     const td = targetDimensiList.find((d) => d.dimensi === dim) || { dimensi: dim, elemen: 'Kolaborasi' };
     return {
       id: buildUniqueP5ScoreId(selectedProjekId, nisn, dim),
       idProjek: selectedProjekId,
+      idSiswa,
       nisn,
       namaSiswa: s?.namaSiswa || '',
       kelas: selectedKelas,
@@ -125,15 +133,17 @@ export const P5ScoreSection: React.FC = () => {
     };
   };
 
-  const updatePredicate = (nisn: string, dim: string, cap: P5Predicate) => {
-    const key = `${nisn}_${dim}`;
+  const updatePredicate = (idSiswa: string, dim: string, cap: P5Predicate) => {
+    const key = `${idSiswa}_${dim}`;
     setScores((prev) => {
-      const current = prev[key] || getFallbackScore(nisn, dim);
-      const s = siswaKelas.find((x) => x.nisn === nisn);
+      const current = prev[key] || getFallbackScore(idSiswa, dim);
+      const s = siswaKelas.find((x) => x.idSiswa === idSiswa);
       return {
         ...prev,
         [key]: {
           ...current,
+          idSiswa,
+          nisn: s?.nisn || current.nisn,
           namaSiswa: s?.namaSiswa || current.namaSiswa,
           capaian: cap,
           deskripsi: defaultDesc(cap, dim, s?.namaSiswa || '')
@@ -142,12 +152,12 @@ export const P5ScoreSection: React.FC = () => {
     });
   };
 
-  const updateDescription = (nisn: string, dim: string, desc: string) => {
-    const key = `${nisn}_${dim}`;
+  const updateDescription = (idSiswa: string, dim: string, desc: string) => {
+    const key = `${idSiswa}_${dim}`;
     setScores((prev) => ({
       ...prev,
       [key]: {
-        ...(prev[key] || getFallbackScore(nisn, dim)),
+        ...(prev[key] || getFallbackScore(idSiswa, dim)),
         deskripsi: desc
       }
     }));
@@ -173,17 +183,12 @@ export const P5ScoreSection: React.FC = () => {
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['PENILAIAN DIMENSI PROJEK P5'],
-      [`Projek: ${currentProjek?.namaProjek || selectedProjekId} • Kelas: ${selectedKelas} • Semester: ${selectedSemester}`],
-      [],
-      ['NO', 'NISN', 'NAMA SISWA', 'DIMENSI', 'ELEMEN', 'CAPAIAN (BB/MB/BSH/SB)', 'CATATAN PROSES'],
-      ['(1)', '(2)', '(3)', '(4)', '(5)', '(6)', '(7)'],
-      ...Object.values(scores).map((sc, idx) => [
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'PENILAIAN DIMENSI PROJEK P5',
+      subtitle: `Projek: ${currentProjek?.namaProjek || selectedProjekId} • Kelas: ${selectedKelas} • Semester: ${selectedSemester} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      headers: ['NO', 'NISN', 'NAMA SISWA', 'DIMENSI', 'ELEMEN', 'CAPAIAN (BB/MB/BSH/SB)', 'CATATAN PROSES'],
+      rows: Object.values(scores).map((sc, idx) => [
         idx + 1,
         sc.nisn,
         sc.namaSiswa,
@@ -192,11 +197,9 @@ export const P5ScoreSection: React.FC = () => {
         sc.capaian,
         sc.deskripsi
       ])
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [{ wch: 6 }, { wch: 18 }, { wch: 30 }, { wch: 20 }, { wch: 20 }, { wch: 26 }, { wch: 55 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Nilai P5');
-    XLSX.writeFile(wb, `nilai-p5-${selectedProjekId}-kelas-${selectedKelas}.xlsx`);
+    });
+    appendStyledSheet(wb, ws, 'Nilai P5');
+    saveStyledWorkbook(wb, `nilai-p5-${selectedProjekId}-kelas-${selectedKelas}.xlsx`);
   };
 
   const handleImportFile = async (file: File) => {
@@ -210,12 +213,12 @@ export const P5ScoreSection: React.FC = () => {
             const currentList = appContext.db.p5Nilai;
             siswaKelas.forEach((s) => {
               targetDimensiList.forEach((td) => {
-                const key = `${s.nisn}_${td.dimensi}`;
+                const key = `${s.idSiswa}_${td.dimensi}`;
                 const found = currentList.find(
-                  (p) => p.nisn === s.nisn && p.dimensi === td.dimensi && p.idProjek === selectedProjekId
+                  (p) => matchesStudentRecord(p, s) && p.dimensi === td.dimensi && p.idProjek === selectedProjekId
                 );
                 if (found) {
-                  next[key] = { ...found };
+                  next[key] = { ...found, idSiswa: s.idSiswa, nisn: s.nisn, namaSiswa: s.namaSiswa };
                 }
               });
             });
@@ -232,53 +235,53 @@ export const P5ScoreSection: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-100">
-            <ClipboardCheck size={28} />
+      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-100 shrink-0">
+            <ClipboardCheck size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-emerald-700">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-emerald-700 block leading-none">
               Penilaian Kokurikuler P5
             </span>
-            <h2 className="text-xl font-bold text-slate-800">Input Nilai & Capaian Dimensi P5</h2>
-            <p className="text-xs text-slate-500">
-              Tabel NILAI_P5: Penilaian 4 skala (BB, MB, BSH, SB) dan catatan proses peserta didik dalam pelaksanaan projek.
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">Input Nilai &amp; Capaian Dimensi P5</h2>
+            <p className="text-[11px] text-slate-500">
+              NILAI_P5: Penilaian 4 skala (BB, MB, BSH, SB) &amp; catatan proses peserta didik.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           {savedNotice && (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-900 text-white border-2 border-emerald-400 text-xs font-bold shadow-md animate-pulse">
-              <CheckCircle2 size={15} className="text-emerald-300" />
-              <span>Data Berhasil Disimpan & Terhubung Otomatis</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-900 text-white border border-emerald-400 text-[11px] font-bold shadow-2xs animate-pulse">
+              <CheckCircle2 size={12} className="text-emerald-300" />
+              <span>Tersimpan</span>
             </span>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setActiveMenu('template_data')}
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-emerald-200"
-              title="Lihat & Unduh Template Penilaian Capaian Projek P5"
-            >
-              <FolderDown size={14} /> Unduh Template Nilai P5
-            </button>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={handleSaveAll}
-                disabled={saveStatus === 'saving'}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                <Save size={15} /> Simpan Semua Capaian P5
-              </button>
-              <SaveStatusIndicator
-                status={saveStatus}
-                lastSavedText={lastSavedTime}
-              />
-            </div>
-          </div>
+          <button
+            onClick={() => setActiveMenu('template_data')}
+            className="w-7 h-7 inline-flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-md transition-colors cursor-pointer border border-emerald-200"
+            title="Unduh Template Nilai P5"
+            aria-label="Unduh Template Nilai P5"
+          >
+            <FolderDown size={13} />
+          </button>
+          <button
+            onClick={handleSaveAll}
+            disabled={saveStatus === 'saving'}
+            title="Simpan Semua Capaian P5"
+            aria-label="Simpan Semua Capaian P5"
+            className="w-7 h-7 inline-flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 text-white rounded-md transition-all shadow-2xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <Save size={13} />
+          </button>
+          <SaveStatusIndicator
+            status={saveStatus}
+            compact
+            lastSavedText={lastSavedTime}
+          />
         </div>
       </div>
 
@@ -342,7 +345,7 @@ export const P5ScoreSection: React.FC = () => {
       <div className="space-y-4">
         {displayedSiswa.map((s, idx) => (
           <div
-            key={s.nisn}
+            key={s.idSiswa}
             className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-emerald-200 transition-colors"
           >
             <div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-100">
@@ -355,7 +358,7 @@ export const P5ScoreSection: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {targetDimensiList.map((td) => {
-                const key = `${s.nisn}_${td.dimensi}`;
+                const key = `${s.idSiswa}_${td.dimensi}`;
                 const item = scores[key] || {
                   capaian: 'BSH' as P5Predicate,
                   deskripsi: ''
@@ -374,7 +377,7 @@ export const P5ScoreSection: React.FC = () => {
                         <button
                           key={pred}
                           type="button"
-                          onClick={() => updatePredicate(s.nisn, td.dimensi, pred)}
+                          onClick={() => updatePredicate(s.idSiswa, td.dimensi, pred)}
                           className={`py-1 rounded-lg text-center font-bold text-xs transition-all cursor-pointer ${
                             item.capaian === pred
                               ? pred === 'SB'
@@ -396,7 +399,7 @@ export const P5ScoreSection: React.FC = () => {
                     <textarea
                       rows={2}
                       value={item.deskripsi}
-                      onChange={(e) => updateDescription(s.nisn, td.dimensi, e.target.value)}
+                      onChange={(e) => updateDescription(s.idSiswa, td.dimensi, e.target.value)}
                       placeholder="Catatan proses capaian..."
                       className="w-full px-2 py-1 text-[11px] border border-slate-200 rounded-lg leading-snug bg-white"
                     />

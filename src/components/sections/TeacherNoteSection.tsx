@@ -1,42 +1,88 @@
-import React, { useState, useEffect } from 'react';
-import { MessageSquare, Save, CheckCircle2, Sparkles, FolderDown } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Home,
+  HelpCircle,
+  Trash2,
+  Save,
+  FileSpreadsheet,
+  Upload,
+  Sparkles,
+  X
+} from 'lucide-react';
+import {
+  buildStyledExcelSheet,
+  createStyledWorkbook,
+  appendStyledSheet,
+  saveStyledWorkbook
+} from '../../utils/excelTableHelper';
 import { useApp } from '../../context/AppContext';
-import { TeacherNote } from '../../types';
-import { StandardActionToolbar } from '../common/StandardActionToolbar';
-import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
+import { TeacherNote, Student } from '../../types';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
-import { useSaveFeedback } from '../../hooks/useSaveFeedback';
-import * as XLSX from 'xlsx';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
+import { matchesStudentRecord } from '../../utils/studentSyncHelper';
+
+const MAX_SHEET_ROWS = 60;
+
+const NOTE_PRESETS = [
+  'Menunjukkan perkembangan belajar yang sangat baik dan aktif. Terus tingkatkan kemampuan membaca dan ketelitian menulis.',
+  'Rajin, sopan, dan memiliki hubungan pertemanan yang sangat positif. Tingkatkan rasa percaya diri untuk aktif berbicara di depan kelas.',
+  'Memiliki potensi yang sangat baik. Diharapkan lebih fokus dan disiplin dalam mengulang pelajaran di rumah bersama orang tua.'
+];
 
 export const TeacherNoteSection: React.FC = () => {
   const appContext = useApp();
-  const { db, selectedKelas, selectedSemester, filteredStudent, saveCatatanWali, showSaveNotification, setActiveMenu } = appContext;
-  const { status: saveStatus, triggerSave, lastSavedTime } = useSaveFeedback();
-  const [savedNotice, setSavedNotice] = useState(false);
+  const {
+    db,
+    selectedKelas,
+    selectedSemester,
+    filteredStudent,
+    saveCatatanWali,
+    bulkSaveCatatanWali,
+    showSaveNotification,
+    setActiveMenu,
+    openClearDataModal
+  } = appContext;
 
-  const siswaKelas = db.siswa.filter((s) => s.kelas === selectedKelas);
-  const displayedSiswa = filteredStudent
-    ? siswaKelas.filter((s) => s.nisn === filteredStudent.nisn)
-    : siswaKelas;
+  const [showHelp, setShowHelp] = useState(false);
+
+  const siswaKelas = useMemo(
+    () => db.siswa.filter((s) => s.kelas === selectedKelas),
+    [db.siswa, selectedKelas]
+  );
+
+  const displayedSiswa = useMemo(
+    () => (filteredStudent ? siswaKelas.filter((s) => s.idSiswa === filteredStudent.idSiswa) : siswaKelas),
+    [filteredStudent, siswaKelas]
+  );
+
+  const totalRowSlots = filteredStudent
+    ? Math.max(displayedSiswa.length, 1)
+    : Math.max(MAX_SHEET_ROWS, displayedSiswa.length);
 
   const buildNotesMap = (): Record<string, TeacherNote> => {
     const map: Record<string, TeacherNote> = {};
     siswaKelas.forEach((s) => {
       const match = db.catatanWali.find(
-        (c) => c.nisn === s.nisn && c.semester === selectedSemester
+        (c) => matchesStudentRecord(c, s) && c.semester === selectedSemester
       );
       if (match) {
-        map[s.nisn] = { ...match, namaSiswa: s.namaSiswa, kelas: selectedKelas };
+        map[s.idSiswa] = {
+          ...match,
+          idSiswa: s.idSiswa,
+          nisn: s.nisn,
+          namaSiswa: s.namaSiswa,
+          kelas: selectedKelas
+        };
       } else {
-        map[s.nisn] = {
-          id: `CW_${s.nisn}_${selectedSemester}`,
+        map[s.idSiswa] = {
+          id: `CW_${s.idSiswa}_${selectedSemester}`,
+          idSiswa: s.idSiswa,
           nisn: s.nisn,
           namaSiswa: s.namaSiswa,
           kelas: selectedKelas,
           semester: selectedSemester,
           tahunPelajaran: db.sekolah.tahunPelajaran,
-          catatanWaliKelas: 'Menunjukkan sikap belajar yang baik dan aktif dalam kelas. Terus pertahankan semangat belajarmu!'
+          catatanWaliKelas: ''
         };
       }
     });
@@ -49,290 +95,262 @@ export const TeacherNoteSection: React.FC = () => {
     setNotes(buildNotesMap());
   }, [db.siswa, db.catatanWali, selectedKelas, selectedSemester]);
 
-  const getFallbackNote = (nisn: string): TeacherNote => {
-    const studentObj = siswaKelas.find((s) => s.nisn === nisn);
-    return {
-      id: `CW_${nisn}_${selectedSemester}`,
-      nisn,
-      namaSiswa: studentObj?.namaSiswa || '',
-      kelas: selectedKelas,
-      semester: selectedSemester,
-      tahunPelajaran: db.sekolah.tahunPelajaran,
-      catatanWaliKelas: ''
+  const buildFallbackNote = (s: Student): TeacherNote => ({
+    id: `CW_${s.idSiswa}_${selectedSemester}`,
+    idSiswa: s.idSiswa,
+    nisn: s.nisn,
+    namaSiswa: s.namaSiswa,
+    kelas: selectedKelas,
+    semester: selectedSemester,
+    tahunPelajaran: db.sekolah.tahunPelajaran,
+    catatanWaliKelas: ''
+  });
+
+  const handleTextChange = (student: Student, text: string) => {
+    const updated: TeacherNote = {
+      ...(notes[student.idSiswa] || buildFallbackNote(student)),
+      catatanWaliKelas: text
     };
-  };
-
-  const handleTextChange = (nisn: string, text: string) => {
     setNotes((prev) => ({
       ...prev,
-      [nisn]: { ...(prev[nisn] || getFallbackNote(nisn)), catatanWaliKelas: text }
+      [student.idSiswa]: updated
     }));
+    saveCatatanWali(updated, true);
   };
 
-  const handleApplyPreset = (nisn: string, preset: string) => {
-    setNotes((prev) => ({
-      ...prev,
-      [nisn]: { ...(prev[nisn] || getFallbackNote(nisn)), catatanWaliKelas: preset }
-    }));
+  const handleFillDefaultNotes = () => {
+    const updatedList: TeacherNote[] = [];
+    const nextNotes = { ...notes };
+
+    displayedSiswa.forEach((s) => {
+      const currentText = (nextNotes[s.idSiswa]?.catatanWaliKelas || '').trim();
+      if (!currentText) {
+        const noteObj: TeacherNote = {
+          ...(nextNotes[s.idSiswa] || buildFallbackNote(s)),
+          catatanWaliKelas:
+            'Menunjukkan sikap belajar yang baik dan aktif dalam kelas. Terus pertahankan semangat belajarmu!'
+        };
+        nextNotes[s.idSiswa] = noteObj;
+        updatedList.push(noteObj);
+      }
+    });
+
+    if (updatedList.length === 0) {
+      showSaveNotification('Seluruh siswa sudah memiliki Catatan Guru.');
+      return;
+    }
+
+    setNotes(nextNotes);
+    bulkSaveCatatanWali(updatedList);
   };
 
   const handleSaveAll = () => {
-    triggerSave(() => {
-      Object.values(notes).forEach((n) => {
-        saveCatatanWali(n);
-      });
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 3000);
-    });
-  };
-
-  const handleClearAll = () => {
-    if (confirm('Bersihkan seluruh catatan wali kelas menjadi kosong?')) {
-      const emptyNotes: Record<string, TeacherNote> = {};
-      siswaKelas.forEach((s) => {
-        emptyNotes[s.nisn] = {
-          ...notes[s.nisn],
-          catatanWaliKelas: ''
-        };
-      });
-      setNotes(emptyNotes);
-    }
-  };
-
-  const handleReset = () => {
-    const defaultNotes: Record<string, TeacherNote> = {};
-    siswaKelas.forEach((s) => {
-      defaultNotes[s.nisn] = {
-        id: `CW_${s.nisn}_${selectedSemester}`,
-        nisn: s.nisn,
-        namaSiswa: s.namaSiswa,
-        kelas: selectedKelas,
-        semester: selectedSemester,
-        tahunPelajaran: db.sekolah.tahunPelajaran,
-        catatanWaliKelas: 'Menunjukkan sikap belajar yang baik dan aktif dalam kelas. Terus pertahankan semangat belajarmu!'
-      };
-    });
-    setNotes(defaultNotes);
+    const allList = siswaKelas.map((s) => notes[s.idSiswa] || buildFallbackNote(s));
+    bulkSaveCatatanWali(allList);
   };
 
   const handleExportExcel = () => {
-    const wb = XLSX.utils.book_new();
-    const data: (string | number)[][] = [
-      [db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'],
-      [db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'],
-      [db.sekolah.namaSekolah || 'SD NEGERI BALIL'],
-      ['CATATAN WALI KELAS'],
-      [`Kelas: ${selectedKelas} • Semester: ${selectedSemester} • Tahun Ajaran: ${db.sekolah.tahunPelajaran}`],
-      [],
-      ['NO', 'NISN', 'NAMA SISWA', 'KELAS', 'SEMESTER', 'CATATAN WALI KELAS'],
-      ['(1)', '(2)', '(3)', '(4)', '(5)', '(6)'],
-      ...siswaKelas.map((s, idx) => [
+    const wb = createStyledWorkbook();
+    const ws = buildStyledExcelSheet({
+      title: 'CATATAN GURU (WALI KELAS)',
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Kelas: ${selectedKelas} • Semester: ${selectedSemester} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      headers: ['NO', 'NISN', 'NAMA SISWA', 'KELAS', 'SEMESTER', 'CATATAN GURU'],
+      rows: siswaKelas.map((s, idx) => [
         idx + 1,
         s.nisn,
         s.namaSiswa,
         selectedKelas,
         selectedSemester,
-        notes[s.nisn]?.catatanWaliKelas || ''
+        notes[s.idSiswa]?.catatanWaliKelas || ''
       ])
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 18 },
-      { wch: 30 },
-      { wch: 10 },
-      { wch: 12 },
-      { wch: 60 }
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, 'Catatan Wali');
-    XLSX.writeFile(wb, `catatan-wali-kelas-${selectedKelas}-${selectedSemester}.xlsx`);
+    });
+    appendStyledSheet(wb, ws, 'Catatan Guru');
+    saveStyledWorkbook(wb, `catatan-guru-kelas-${selectedKelas}-${selectedSemester}.xlsx`);
+    showSaveNotification('Catatan Guru berhasil diekspor ke Excel (.xlsx)!');
   };
 
-  const handleImportFile = async (file: File) => {
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
       const result = await parseAndImportTemplate(file, 'template_catatan_wali', appContext);
-      if (result.success) {
-        showSaveNotification(result.message);
-        setTimeout(() => {
-          setNotes((prev) => {
-            const next = { ...prev };
-            const currentList = appContext.db.catatanWali;
-            siswaKelas.forEach((s) => {
-              const matched = currentList.find(
-                (c) => c.nisn === s.nisn && c.semester === selectedSemester
-              );
-              if (matched) {
-                next[s.nisn] = { ...matched };
-              }
-            });
-            return next;
-          });
-        }, 100);
-      } else {
-        showSaveNotification(`Gagal impor: ${result.message}`);
-      }
-    } catch (e: any) {
-      console.error(e);
-      showSaveNotification('Gagal mengimpor file catatan wali: ' + (e?.message || 'Format tidak sesuai'));
+      showSaveNotification(
+        result.success ? result.message : `Gagal impor: ${result.message}`
+      );
+    } catch (err: any) {
+      showSaveNotification(`Gagal mengimpor file: ${err?.message || 'Format tidak sesuai'}`);
     }
+    e.target.value = '';
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-indigo-50 text-indigo-700 rounded-xl border border-indigo-100">
-            <MessageSquare size={28} />
-          </div>
-          <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-indigo-700">
-              Pesan & Motivasi Guru
-            </span>
-            <h2 className="text-xl font-bold text-slate-800">Catatan Wali Kelas</h2>
-            <p className="text-xs text-slate-500">
-              Tabel CATATAN_WALI: Pesan perkembangan sikap, apresiasi, dan motivasi dari Wali Kelas di lembar rapor siswa.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          {savedNotice && (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-900 text-white border-2 border-emerald-400 text-xs font-bold shadow-md animate-pulse">
-              <CheckCircle2 size={15} className="text-emerald-300" />
-              <span>Data Berhasil Disimpan & Terhubung Otomatis</span>
-            </span>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="bg-[#00ffff] min-h-screen p-2 sm:p-3 rounded-xl shadow-inner">
+      {/* TOP TOOLBAR STRIP */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+          {/* Black Box with Home, Help, Delete */}
+          <div className="bg-black border-2 border-red-600 px-2 py-0.5 flex items-center gap-1.5 shadow">
             <button
-              onClick={() => setActiveMenu('template_data')}
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition-colors cursor-pointer border border-indigo-200"
-              title="Lihat & Unduh Template Catatan Wali Kelas"
+              onClick={() => setActiveMenu('dashboard')}
+              className="w-7 h-7 rounded-full bg-sky-600 hover:bg-sky-500 text-white border border-sky-300 flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+              title="Kembali ke Dashboard"
             >
-              <FolderDown size={14} /> Unduh Template Catatan
+              <Home size={14} />
             </button>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={handleSaveAll}
-                disabled={saveStatus === 'saving'}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                <Save size={15} /> Simpan Semua Catatan
-              </button>
-              <SaveStatusIndicator
-                status={saveStatus}
-                lastSavedText={lastSavedTime}
-              />
-            </div>
+            <button
+              onClick={() => setShowHelp((prev) => !prev)}
+              className="w-7 h-7 rounded-full bg-purple-700 hover:bg-purple-600 text-white border border-purple-300 flex items-center justify-center cursor-pointer"
+              title="Panduan Pengisian Catatan Guru"
+            >
+              <HelpCircle size={14} />
+            </button>
+            <button
+              onClick={() => openClearDataModal()}
+              className="w-7 h-7 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-300 flex items-center justify-center cursor-pointer"
+              title="Bersihkan Semua Catatan Guru"
+            >
+              <Trash2 size={13} />
+            </button>
           </div>
+
+          <h1 className="text-base sm:text-lg font-extrabold tracking-[0.16em] uppercase text-black font-serif">
+            CATATAN GURU
+          </h1>
+        </div>
+
+        {/* Right Action Controls */}
+        <div className="flex flex-wrap items-center gap-1">
+          <div className="bg-white rounded border border-black px-1 py-0">
+            <StudentFilterSelect compact />
+          </div>
+
+          <button
+            onClick={handleFillDefaultNotes}
+            className="h-7 px-2 bg-yellow-300 hover:bg-yellow-200 text-slate-950 font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Isi catatan motivasi otomatis untuk siswa yang masih kosong"
+          >
+            <Sparkles size={12} />
+            <span>Isi Otomatis</span>
+          </button>
+
+          <button
+            onClick={handleSaveAll}
+            className="h-7 px-2 bg-sky-700 hover:bg-sky-600 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Simpan & Hubungkan semua Catatan Guru ke Rapor"
+          >
+            <Save size={12} />
+            <span>Simpan</span>
+          </button>
+
+          <button
+            onClick={handleExportExcel}
+            className="h-7 px-2 bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Ekspor Catatan Guru ke Excel (.xlsx)"
+          >
+            <FileSpreadsheet size={12} />
+            <span>Excel</span>
+          </button>
+
+          <label
+            className="h-7 px-2 bg-indigo-700 hover:bg-indigo-600 text-white font-bold text-[11px] border border-black rounded inline-flex items-center gap-1 cursor-pointer shadow-xs"
+            title="Impor Catatan Guru dari Excel"
+          >
+            <Upload size={12} />
+            <span>Impor</span>
+            <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFile} className="hidden" />
+          </label>
         </div>
       </div>
 
-      {/* BARIS TOMBOL AKSI LENGKAP DI SAMPING / DI ATAS INPUT */}
-      <StandardActionToolbar
-        title="Aksi Catatan Wali"
-        badge={`Kelas ${selectedKelas} • ${selectedSemester}`}
-        onSave={handleSaveAll}
-        saveLabel="Simpan Catatan"
-        saveStatus={saveStatus}
-        onUpdate={handleSaveAll}
-        updateLabel="Update Catatan"
-        onEdit={handleSaveAll}
-        editLabel="Edit Catatan"
-        onCancel={handleReset}
-        cancelLabel="Batal / Reset Default"
-        onDelete={handleClearAll}
-        deleteLabel="Hapus / Kosongkan"
-        onImport={handleImportFile}
-        importLabel="Impor Excel (.xlsx)"
-        onExport={handleExportExcel}
-        exportLabel="Expor Excel (.xlsx)"
-        onUpload={handleImportFile}
-        uploadLabel="Upload File Catatan"
-        onClear={handleClearAll}
-        clearLabel="Bersihkan File"
-        templateLabel="Template Catatan"
-      />
-
-      {/* Filter Nama Siswa */}
-      <div className="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <StudentFilterSelect />
-        <span className="text-[11px] text-slate-500 font-medium">
-          {filteredStudent
-            ? `Menampilkan catatan wali untuk: ${filteredStudent.namaSiswa}`
-            : `Menampilkan ${displayedSiswa.length} siswa di Kelas ${selectedKelas}`}
-        </span>
-      </div>
-
-      {/* List per siswa */}
-      <div className="space-y-4">
-        {displayedSiswa.map((s, idx) => {
-          const item = notes[s.nisn] || { catatanWaliKelas: '' };
-          return (
-            <div
-              key={s.nisn}
-              className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-indigo-200 transition-colors"
+      {/* HELP PANEL */}
+      {showHelp && (
+        <div className="mb-2 bg-white border-2 border-black p-3 rounded shadow-lg text-xs text-slate-800">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-1 mb-1.5">
+            <h3 className="font-bold text-slate-900">
+              Panduan Pengisian Catatan Guru / Wali Kelas (Kelas {selectedKelas} • Semester {selectedSemester})
+            </h3>
+            <button
+              onClick={() => setShowHelp(false)}
+              className="p-0.5 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
+              aria-label="Tutup Panduan"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center font-mono">
-                    {idx + 1}
-                  </span>
-                  <h3 className="font-bold text-slate-800 text-sm">{s.namaSiswa}</h3>
-                  <span className="text-xs text-slate-400 font-mono">({s.nisn})</span>
-                </div>
+              <X size={15} />
+            </button>
+          </div>
+          <ul className="list-disc pl-5 space-y-1">
+            <li>
+              <strong>Pengisian Langsung:</strong> Ketik langsung catatan perkembangan sikap, apresiasi, atau motivasi siswa pada kolom <em>Catatan Guru</em> (tersedia saran template otomatis saat mengetik).
+            </li>
+            <li>
+              <strong>Terhubung ke Rapor:</strong> Semua catatan langsung tampil pada kolom <em>Catatan Wali Kelas</em> di Rapor Akademik, Rapor PTS, Buku Induk, dan Cetak Rapor.
+            </li>
+            <li>
+              <strong>Isi Otomatis &amp; Simpan:</strong> Gunakan tombol <strong>Isi Otomatis</strong> untuk mengisi siswa yang masih kosong, lalu klik <strong>Simpan</strong> untuk menyimpan riwayat data.
+            </li>
+          </ul>
+        </div>
+      )}
 
-                <div className="flex items-center gap-1 text-[11px]">
-                  <span className="text-slate-400 mr-1">Template cepat:</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleApplyPreset(
-                        s.nisn,
-                        'Menunjukkan perkembangan belajar yang sangat baik dan aktif. Terus tingkatkan kemampuan membaca dan ketelitian menulis.'
-                      )
-                    }
-                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 hover:text-indigo-800 text-slate-600 cursor-pointer"
-                  >
-                    Prestasi Tinggi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleApplyPreset(
-                        s.nisn,
-                        'Rajin, sopan, dan memiliki hubungan pertemanan yang sangat positif. Tingkatkan rasa percaya diri untuk aktif berbicara di depan kelas.'
-                      )
-                    }
-                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 hover:text-indigo-800 text-slate-600 cursor-pointer"
-                  >
-                    Motivasi Sosial
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleApplyPreset(
-                        s.nisn,
-                        'Memiliki potensi yang sangat baik. Diharapkan lebih fokus dan disiplin dalam mengulang pelajaran di rumah bersama orang tua.'
-                      )
-                    }
-                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 hover:text-indigo-800 text-slate-600 cursor-pointer"
-                  >
-                    Perlu Pendampingan
-                  </button>
-                </div>
-              </div>
+      {/* PRESET SUGGESTIONS */}
+      <datalist id="catatan-guru-presets">
+        {NOTE_PRESETS.map((preset) => (
+          <option key={preset} value={preset} />
+        ))}
+      </datalist>
 
-              <textarea
-                rows={2}
-                value={item.catatanWaliKelas}
-                onChange={(e) => handleTextChange(s.nisn, e.target.value)}
-                placeholder="Tuliskan catatan wali kelas untuk siswa ini..."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl leading-relaxed focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-              />
-            </div>
-          );
-        })}
+      {/* SPREADSHEET TABLE MATCHING SCREENSHOT */}
+      <div className="bg-white border-2 border-black shadow-xl overflow-x-auto max-w-5xl">
+        <table className="w-full border-collapse text-xs text-black">
+          <thead>
+            <tr>
+              <th className="border border-black bg-[#00ffff] text-black font-bold text-center px-2 py-2.5 w-12 font-serif">
+                No.
+              </th>
+              <th className="border border-black bg-[#00ff00] text-black font-bold text-center px-3 py-2.5 min-w-[210px] w-[260px] font-serif">
+                Nama
+              </th>
+              <th className="border border-black bg-[#00b0f0] text-black font-bold text-center px-3 py-2.5 min-w-[440px] font-serif">
+                Catatan Guru
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {Array.from({ length: totalRowSlots }).map((_, rowIdx) => {
+              const student = displayedSiswa[rowIdx];
+              const noteText = student ? notes[student.idSiswa]?.catatanWaliKelas || '' : '';
+              const rowNum = filteredStudent ? 1 : rowIdx + 1;
+
+              return (
+                <tr
+                  key={student ? student.idSiswa : `empty-note-row-${rowIdx}`}
+                  className="hover:bg-sky-50/40"
+                >
+                  <td className="border border-black bg-white text-center font-medium py-1 px-2 h-[27px]">
+                    {rowNum}
+                  </td>
+                  <td className="border border-black bg-white px-2.5 py-1 font-semibold text-left whitespace-nowrap">
+                    {student ? student.namaSiswa : ''}
+                  </td>
+                  <td className="border border-black bg-white p-0">
+                    {student ? (
+                      <input
+                        type="text"
+                        list="catatan-guru-presets"
+                        value={noteText}
+                        onChange={(e) => handleTextChange(student, e.target.value)}
+                        placeholder="Tuliskan catatan guru / wali kelas..."
+                        className="w-full h-full px-2.5 py-1 text-xs text-slate-900 bg-transparent focus:bg-yellow-50 focus:outline-none"
+                      />
+                    ) : (
+                      <div className="h-[25px]" />
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

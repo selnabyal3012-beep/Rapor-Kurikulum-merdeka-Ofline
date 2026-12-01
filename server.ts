@@ -79,6 +79,10 @@ async function startServer() {
     }
   });
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
@@ -89,6 +93,7 @@ async function startServer() {
         const result = await vite.transformRequest('/@vite/client');
         if (!result) return next();
         const code = result.code
+          .replace('console.debug("[vite] connecting...");', '/* HMR disabled */')
           .replace(
             'transport.connect(createHMRHandler(handleMessage));',
             '/* WebSocket HMR disabled */'
@@ -110,6 +115,11 @@ async function startServer() {
       }
     });
     app.use(vite.middlewares);
+
+    // Warm the client entry transform before listening so cold optimizeDeps finishes cleanly
+    await vite.transformRequest('/src/main.tsx').catch((err) => {
+      console.warn('Initial Vite warmup warning:', err);
+    });
   } else {
     const distDir = path.resolve('dist');
     app.use(express.static(distDir));
@@ -118,9 +128,54 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('Unhandled request error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    }
+  );
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use.`);
+      process.exit(1);
+    }
+    throw err;
+  });
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
-startServer();
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection in server:', reason);
+});
+
+process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
+  if (err?.code === 'EPIPE' || err?.code === 'ECONNRESET' || err?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+    return;
+  }
+  console.error('Uncaught exception in server:', err);
+  if (err?.code === 'EADDRINUSE') {
+    process.exit(1);
+  }
+});
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

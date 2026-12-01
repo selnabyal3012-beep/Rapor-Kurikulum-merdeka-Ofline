@@ -18,18 +18,17 @@ setLogLevel('silent');
 // Initialize Firebase App safely (avoids duplicate app errors during reloads)
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Initialize Firestore with long-polling XMLHttpRequest transport.
-// Disables Fetch readable streams WebChannel transport which triggers unhandled
-// AbortError ("signal is aborted without reason") behind reverse proxies/iframes.
+// Initialize Firestore with automatic transport detection (WebChannel by default,
+// auto-falling back to long-polling only behind restrictive proxies/firewalls).
 function initDb(): Firestore {
-  const settings = {
-    experimentalForceLongPolling: true,
-    useFetchStreams: false,
-  } as FirestoreSettings;
-
   const databaseId =
     (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-    'ai-studio-aplikasiraporkur-99a0b9d8-9f28-4109-87d6-9216fc2f3e90';
+    'ai-studio-raporkurikulumme-7cd44f1c-9dd1-42e8-840a-bffb4e947caa';
+
+  const settings: FirestoreSettings = {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  };
 
   try {
     return initializeFirestore(app, settings, databaseId);
@@ -144,32 +143,27 @@ export async function ensureFirestoreNetwork(): Promise<void> {
   }
 }
 
-// Validation connection helper
+// Validation connection helper (non-blocking for offline-first PWA operation)
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (typeof window !== 'undefined' && window.location?.protocol === 'file:') {
+    return false;
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      getDocFromServer(doc(db, 'test', 'connection')),
-      new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error('Firestore connection check timeout')), 8000);
+    const result = await Promise.race<'ok' | 'timeout'>([
+      getDocFromServer(doc(db, 'test', 'connection')).then(() => 'ok' as const),
+      new Promise<'timeout'>((resolve) => {
+        timeoutId = setTimeout(() => resolve('timeout'), 15000);
       }),
     ]);
-    return true;
+    return result === 'ok';
   } catch (error) {
-    if (error instanceof Error) {
-      if (
-        error.name === 'AbortError' ||
-        error.message.includes('the client is offline') ||
-        error.message.includes('timeout')
-      ) {
-        console.warn('Firestore operating in offline/local fallback mode:', error.message);
-      } else {
-        console.warn('Firestore connection check note:', error.message);
-      }
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
     }
     return false;
   } finally {

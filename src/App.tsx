@@ -11,18 +11,15 @@ import { Sidebar } from './components/Sidebar';
 // Sections
 import { DashboardSection } from './components/sections/DashboardSection';
 import { SchoolIdentitySection } from './components/sections/SchoolIdentitySection';
-import { TeacherSection } from './components/sections/TeacherSection';
 import { StudentSection } from './components/sections/StudentSection';
-import { ClassSection } from './components/sections/ClassSection';
-import { SubjectSection } from './components/sections/SubjectSection';
 import { KkmSection } from './components/sections/KkmSection';
 import { LearningObjectiveSection } from './components/sections/LearningObjectiveSection';
 import { AcademicScoreSection } from './components/sections/AcademicScoreSection';
 import { AcademicRecapSection } from './components/sections/AcademicRecapSection';
-import { ReportDescriptionSection } from './components/sections/ReportDescriptionSection';
 import { ExtracurricularSection } from './components/sections/ExtracurricularSection';
 import { AttendanceSection } from './components/sections/AttendanceSection';
 import { TeacherNoteSection } from './components/sections/TeacherNoteSection';
+import { KeteranganNaikKelasSection } from './components/sections/KeteranganNaikKelasSection';
 import { PtsReportViewSection } from './components/sections/PtsReportViewSection';
 import { AcademicReportViewSection } from './components/sections/AcademicReportViewSection';
 import { P5ProjectSection } from './components/sections/P5ProjectSection';
@@ -31,6 +28,7 @@ import { P5DimensionSection } from './components/sections/P5DimensionSection';
 import { P5ScoreSection } from './components/sections/P5ScoreSection';
 import { P5ReportViewSection } from './components/sections/P5ReportViewSection';
 import { ReportSummarySection } from './components/sections/ReportSummarySection';
+import { BukuIndukSection } from './components/sections/BukuIndukSection';
 import { PiagamSection } from './components/sections/PiagamSection';
 import { TemplateDataSection } from './components/sections/TemplateDataSection';
 import { PrintReportSection } from './components/sections/PrintReportSection';
@@ -59,14 +57,8 @@ const MainContent: React.FC = () => {
         return <DashboardSection />;
       case 'identitas_sekolah':
         return <SchoolIdentitySection />;
-      case 'data_guru':
-        return <TeacherSection />;
       case 'data_siswa':
         return <StudentSection />;
-      case 'data_kelas':
-        return <ClassSection />;
-      case 'mata_pelajaran':
-        return <SubjectSection />;
       case 'kkm_pelajaran':
         return <KkmSection />;
       case 'tujuan_pembelajaran':
@@ -75,14 +67,14 @@ const MainContent: React.FC = () => {
         return <AcademicScoreSection />;
       case 'rekap_nilai':
         return <AcademicRecapSection />;
-      case 'deskripsi_rapor':
-        return <ReportDescriptionSection />;
       case 'ekstrakurikuler':
         return <ExtracurricularSection />;
       case 'kehadiran':
         return <AttendanceSection />;
       case 'catatan_wali':
         return <TeacherNoteSection />;
+      case 'ket_naik_kelas':
+        return <KeteranganNaikKelasSection />;
       case 'rapor_pts':
         return <PtsReportViewSection />;
       case 'rapor_semester_1':
@@ -103,6 +95,8 @@ const MainContent: React.FC = () => {
         return <P5ReportViewSection />;
       case 'rekap_rapor':
         return <ReportSummarySection />;
+      case 'buku_induk':
+        return <BukuIndukSection />;
       case 'piagam':
         return <PiagamSection />;
       case 'template_data':
@@ -138,32 +132,51 @@ const MainContent: React.FC = () => {
     );
   }
 
+  const isReportViewMenu = [
+    'cetak_rapor',
+    'cetak_rapor_semester_1',
+    'cetak_rapor_semester_2',
+    'rapor_akademik',
+    'rapor_semester_1',
+    'rapor_semester_2',
+    'rapor_p5',
+    'rapor_pts'
+  ].includes(activeMenu);
+
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 flex flex-col font-sans text-slate-800 dark:text-slate-100 antialiased print:bg-white print:h-auto print:min-h-0 print:block transition-colors duration-200">
-      <Header />
-      <div className="flex flex-1 overflow-hidden print:overflow-visible print:h-auto print:block">
-        <Sidebar />
-        <main
-          className={`flex-1 overflow-y-auto h-[calc(100vh-89px)] print:overflow-visible print:h-auto print:block print:p-0 print:m-0 print:w-full print:max-w-none print:bg-white transition-colors duration-200 ${
-            displayMode === 'full'
-              ? 'p-2 sm:p-4'
-              : displayMode === 'hp'
-              ? 'p-2 sm:p-3 bg-slate-200/50 dark:bg-slate-900/80'
-              : 'p-4 sm:p-6 lg:p-8 dark:bg-slate-900'
-          }`}
-        >
-          <div
-            className={`${
-              displayMode === 'full'
-                ? 'max-w-none w-full'
+    <div
+      className={`min-h-screen flex flex-col font-sans text-slate-800 dark:text-slate-100 antialiased print:bg-white print:h-auto print:min-h-0 print:block transition-colors duration-200 ${
+        isReportViewMenu ? 'bg-white dark:bg-white dark:text-slate-900' : 'bg-slate-100 dark:bg-slate-950'
+      }`}
+    >
+      <div className={isReportPreviewModalOpen ? 'print:hidden' : ''}>
+        <Header />
+        <div className="flex flex-1 overflow-hidden print:overflow-visible print:h-auto print:block">
+          <Sidebar />
+          <main
+            className={`flex-1 overflow-y-auto h-[calc(100vh-89px)] print:overflow-visible print:h-auto print:block print:p-0 print:m-0 print:w-full print:max-w-none print:bg-white transition-colors duration-200 ${
+              isReportViewMenu
+                ? 'p-1 sm:p-2 bg-white dark:bg-white'
+                : displayMode === 'full'
+                ? 'p-1.5 sm:p-2.5'
                 : displayMode === 'hp'
-                ? 'max-w-3xl mx-auto'
-                : 'max-w-7xl mx-auto'
-            } print:max-w-none print:w-full print:p-0 print:m-0 print:bg-white`}
+                ? 'p-2 sm:p-3 bg-slate-200/50 dark:bg-slate-900/80'
+                : 'p-4 sm:p-6 lg:p-8 dark:bg-slate-900'
+            }`}
           >
-            {renderSection()}
-          </div>
-        </main>
+            <div
+              className={`${
+                displayMode === 'full' || isReportViewMenu
+                  ? 'max-w-none w-full'
+                  : displayMode === 'hp'
+                  ? 'max-w-3xl mx-auto'
+                  : 'max-w-7xl mx-auto'
+              } print:max-w-none print:w-full print:p-0 print:m-0 print:bg-white`}
+            >
+              {renderSection()}
+            </div>
+          </main>
+        </div>
       </div>
       <OfflineIndicator />
       <SaveNotificationToast />

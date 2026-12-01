@@ -15,6 +15,7 @@ export default defineConfig(() => {
           enabled: true,
           type: 'classic',
           navigateFallback: 'index.html',
+          suppressWarnings: true,
         },
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
         manifest: {
@@ -43,12 +44,44 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/aplikasi-rapor-lengkap.html', '**/data-lengkap-aplikasi-rapor.html'],
+          globIgnores: [
+            '**/aplikasi-rapor-lengkap.html',
+            '**/data-lengkap-aplikasi-rapor.html',
+            '**/assets/aistudio/**',
+            '**/dev-dist/**',
+          ],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: ({ url, request }) =>
+                url.origin === self.location.origin &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.includes('aplikasi-rapor-lengkap.html') &&
+                !url.pathname.includes('data-lengkap-aplikasi-rapor.html') &&
+                (request.destination === 'document' ||
+                  request.destination === 'script' ||
+                  request.destination === 'style' ||
+                  request.destination === 'image' ||
+                  request.destination === 'font'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'rapor-app-shell-cache',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 150,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -86,10 +119,23 @@ export default defineConfig(() => {
         '@': path.resolve('.'),
       },
     },
+    optimizeDeps: {
+      entries: ['index.html'],
+    },
     server: {
       hmr: false as const,
       ws: false as const,
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : {
+              ignored: [
+                '**/dev-dist/**',
+                '**/dist-single/**',
+                '**/public/aplikasi-rapor-lengkap.html',
+                '**/public/data-lengkap-aplikasi-rapor.html',
+              ],
+            },
     },
   };
 });

@@ -1,4 +1,9 @@
 import { useState, useEffect } from 'react';
+import {
+  getOfflineReadinessStatus,
+  warmOfflineCache,
+  type OfflineReadinessStatus,
+} from '../utils/offlineStorage';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -12,6 +17,9 @@ interface PWAStateSnapshot {
   isIOS: boolean;
   isInIframe: boolean;
   isOfflineReady: boolean;
+  isStandaloneFile: boolean;
+  offlineStatus: OfflineReadinessStatus | null;
+  isPreparingOffline: boolean;
 }
 
 const listeners = new Set<() => void>();
@@ -22,6 +30,11 @@ const checkStandalone = (): boolean => {
     window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true
   );
+};
+
+const checkStandaloneFile = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return window.location.protocol === 'file:';
 };
 
 const checkInIframe = (): boolean => {
@@ -42,7 +55,10 @@ const state: PWAStateSnapshot = {
       ? /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase())
       : false,
   isInIframe: checkInIframe(),
-  isOfflineReady: false,
+  isOfflineReady: checkStandaloneFile(),
+  isStandaloneFile: checkStandaloneFile(),
+  offlineStatus: null,
+  isPreparingOffline: false,
 };
 
 let initialized = false;
@@ -51,6 +67,34 @@ const notify = () => {
   listeners.forEach((fn) => fn());
 };
 
+export async function refreshOfflineStatus(): Promise<OfflineReadinessStatus> {
+  const status = await getOfflineReadinessStatus();
+  state.offlineStatus = status;
+  if (status.isStandaloneFile || status.swActive || status.cachedAssetsCount > 0) {
+    state.isOfflineReady = true;
+  }
+  notify();
+  return status;
+}
+
+export async function prepareOfflineMode(
+  includePortableBundle = true
+): Promise<OfflineReadinessStatus> {
+  state.isPreparingOffline = true;
+  notify();
+  try {
+    const status = await warmOfflineCache(includePortableBundle);
+    state.offlineStatus = status;
+    if (status.isStandaloneFile || status.swActive || status.cachedAssetsCount > 0) {
+      state.isOfflineReady = true;
+    }
+    return status;
+  } finally {
+    state.isPreparingOffline = false;
+    notify();
+  }
+}
+
 const initGlobalListeners = () => {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
@@ -58,6 +102,7 @@ const initGlobalListeners = () => {
   window.addEventListener('online', () => {
     state.isOnline = true;
     notify();
+    void refreshOfflineStatus();
   });
 
   window.addEventListener('offline', () => {
@@ -75,26 +120,34 @@ const initGlobalListeners = () => {
     state.isInstalled = true;
     state.deferredPrompt = null;
     notify();
+    void prepareOfflineMode(true);
   });
 
   window.addEventListener('rapor-pwa-offline-ready', () => {
     state.isOfflineReady = true;
     notify();
+    void refreshOfflineStatus();
   });
 
   window.addEventListener('rapor-pwa-sw-registered', () => {
     state.isOfflineReady = true;
     notify();
+    void refreshOfflineStatus();
   });
 
   if (window.location.protocol !== 'file:' && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (reg && (reg.active || reg.installing || reg.waiting)) {
-        state.isOfflineReady = true;
-        notify();
-      }
-    }).catch(() => {});
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (reg && (reg.active || reg.installing || reg.waiting)) {
+          state.isOfflineReady = true;
+          notify();
+        }
+      })
+      .catch(() => {});
   }
+
+  void refreshOfflineStatus();
 
   const displayMedia = window.matchMedia('(display-mode: standalone)');
   const handleDisplayChange = (e: MediaQueryListEvent) => {
@@ -147,6 +200,7 @@ export function usePWAInstall() {
         state.isInstalled = true;
         state.deferredPrompt = null;
         notify();
+        void prepareOfflineMode(true);
         return true;
       }
     } catch (err) {
@@ -161,8 +215,13 @@ export function usePWAInstall() {
     isIOS: state.isIOS,
     isInIframe: state.isInIframe,
     isOfflineReady: state.isOfflineReady,
+    isStandaloneFile: state.isStandaloneFile,
+    offlineStatus: state.offlineStatus,
+    isPreparingOffline: state.isPreparingOffline,
     deferredPrompt: state.deferredPrompt,
     install,
+    refreshOfflineStatus,
+    prepareOfflineMode,
   };
 }
 
@@ -174,6 +233,9 @@ export function usePWA() {
     isIOS,
     isInIframe,
     isOfflineReady,
+    isStandaloneFile,
+    offlineStatus,
+    isPreparingOffline,
     deferredPrompt,
     install,
   } = usePWAInstall();
@@ -185,8 +247,13 @@ export function usePWA() {
     isIOS,
     isInIframe,
     isOfflineReady,
+    isStandaloneFile,
+    offlineStatus,
+    isPreparingOffline,
     triggerInstall: install,
     install,
+    refreshOfflineStatus,
+    prepareOfflineMode,
     deferredPrompt,
   };
 }

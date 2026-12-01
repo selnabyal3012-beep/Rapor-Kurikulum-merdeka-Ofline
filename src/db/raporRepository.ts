@@ -1,5 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, isSqlConfigured } from './index.ts';
 import { raporBackups, raporStates, users } from './schema.ts';
 
 export interface SaveRaporStateInput {
@@ -12,7 +12,62 @@ export interface SaveRaporStateInput {
   updatedBy: string;
 }
 
+interface MemoryRaporState {
+  id: number;
+  userId: number;
+  schoolKey: string;
+  npsn: string;
+  namaSekolah: string;
+  tahunPelajaran: string;
+  payloadJson: string;
+  updatedBy: string;
+  updatedAt: Date;
+}
+
+interface MemoryBackup {
+  id: number;
+  userId: number;
+  backupKey: string;
+  schoolName: string;
+  payloadJson: string;
+  createdBy: string;
+  createdAt: Date;
+}
+
+const memoryStates = new Map<string, MemoryRaporState>();
+const memoryBackups: MemoryBackup[] = [];
+let nextStateId = 1;
+let nextBackupId = 1;
+
 export async function saveSchoolStateToSql(input: SaveRaporStateInput) {
+  if (!isSqlConfigured) {
+    const now = new Date();
+    const existing = memoryStates.get(input.schoolKey);
+    const saved: MemoryRaporState = {
+      id: existing?.id ?? nextStateId++,
+      userId: input.userId,
+      schoolKey: input.schoolKey,
+      npsn: input.npsn,
+      namaSekolah: input.namaSekolah,
+      tahunPelajaran: input.tahunPelajaran,
+      payloadJson: input.payloadJson,
+      updatedBy: input.updatedBy,
+      updatedAt: now,
+    };
+    memoryStates.set(input.schoolKey, saved);
+    memoryBackups.unshift({
+      id: nextBackupId++,
+      userId: input.userId,
+      backupKey: `backup_${now.toISOString().replace(/[:.]/g, '-')}`,
+      schoolName: input.namaSekolah,
+      payloadJson: input.payloadJson,
+      createdBy: input.updatedBy,
+      createdAt: now,
+    });
+    if (memoryBackups.length > 25) memoryBackups.length = 25;
+    return saved;
+  }
+
   try {
     const now = new Date();
     const [saved] = await db
@@ -59,6 +114,11 @@ export async function saveSchoolStateToSql(input: SaveRaporStateInput) {
 }
 
 export async function getSchoolStateFromSql(uid: string, schoolKey: string) {
+  if (!isSqlConfigured) {
+    void uid;
+    return memoryStates.get(schoolKey) ?? null;
+  }
+
   try {
     const rows = await db
       .select({
@@ -90,6 +150,17 @@ export async function getSchoolStateFromSql(uid: string, schoolKey: string) {
 }
 
 export async function listSqlBackups(uid: string) {
+  if (!isSqlConfigured) {
+    void uid;
+    return memoryBackups.map(({ id, backupKey, schoolName, createdBy, createdAt }) => ({
+      id,
+      backupKey,
+      schoolName,
+      createdBy,
+      createdAt,
+    }));
+  }
+
   try {
     return await db
       .select({

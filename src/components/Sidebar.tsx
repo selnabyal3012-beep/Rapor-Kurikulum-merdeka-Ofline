@@ -2,29 +2,26 @@ import React, { useState } from 'react';
 import {
   LayoutDashboard,
   School,
-  Users,
   GraduationCap,
-  DoorOpen,
-  BookMarked,
   Target,
   FileSpreadsheet,
   TableProperties,
   Award,
   CalendarCheck,
   MessageSquare,
+  TrendingUp,
   FileText,
   Compass,
   Milestone,
   Sparkles,
   ClipboardCheck,
   FileCheck2,
-  FolderArchive,
+  BarChart3,
   Printer,
   Settings,
   Database,
   ChevronRight,
   ChevronDown,
-  HelpCircle,
   Laptop,
   Medal,
   ScrollText,
@@ -33,6 +30,7 @@ import {
   PanelLeftClose,
   PanelLeft,
   SlidersHorizontal,
+  BookUser,
   X
 } from 'lucide-react';
 import { useApp, MenuKey } from '../context/AppContext';
@@ -52,20 +50,17 @@ const MENU_ITEMS: MenuItem[] = [
   { key: 'identitas_sekolah', label: 'IDENTITAS SEKOLAH', icon: <School size={17} />, category: 'utama' },
 
   // Data Pokok
-  { key: 'data_guru', label: 'DATA GURU', icon: <Users size={17} />, category: 'pokok' },
   { key: 'data_siswa', label: 'DATA SISWA', icon: <GraduationCap size={17} />, category: 'pokok' },
-  { key: 'data_kelas', label: 'DATA KELAS', icon: <DoorOpen size={17} />, category: 'pokok' },
-  { key: 'mata_pelajaran', label: 'DATA MATA PELAJARAN', icon: <BookMarked size={17} />, category: 'pokok' },
-  { key: 'kkm_pelajaran', label: 'KKM SEMUA PELAJARAN', icon: <SlidersHorizontal size={17} />, category: 'pokok' },
+  { key: 'kkm_pelajaran', label: 'KKM & KKTP PELAJARAN', icon: <SlidersHorizontal size={17} />, category: 'pokok' },
   { key: 'tujuan_pembelajaran', label: 'TUJUAN PEMBELAJARAN', icon: <Target size={17} />, category: 'pokok' },
 
   // Penilaian Akademik (Input & Manajemen Nilai)
   { key: 'input_nilai', label: 'INPUT NILAI AKADEMIK', icon: <FileSpreadsheet size={17} />, category: 'akademik' },
   { key: 'rekap_nilai', label: 'REKAP NILAI AKADEMIK', icon: <TableProperties size={17} />, category: 'akademik' },
-  { key: 'deskripsi_rapor', label: 'DESKRIPSI RAPOR', icon: <HelpCircle size={17} />, category: 'akademik' },
   { key: 'ekstrakurikuler', label: 'EKSTRAKURIKULER', icon: <Award size={17} />, category: 'akademik' },
   { key: 'kehadiran', label: 'KEHADIRAN SISWA', icon: <CalendarCheck size={17} />, category: 'akademik' },
   { key: 'catatan_wali', label: 'CATATAN WALI KELAS', icon: <MessageSquare size={17} />, category: 'akademik' },
+  { key: 'ket_naik_kelas', label: 'KET. NAIK / TINGGAL KELAS', icon: <TrendingUp size={17} />, category: 'akademik' },
 
   // P5 Projek
   { key: 'p5_projek', label: 'P5 / PROJEK KOKURIKULER', icon: <Compass size={17} />, category: 'p5' },
@@ -77,7 +72,8 @@ const MENU_ITEMS: MenuItem[] = [
   // Output & Cetak Rapor
   { key: 'cetak_rapor', label: 'CETAK RAPOR SEMESTER 1 & 2', icon: <Printer size={17} />, category: 'output' },
   { key: 'rapor_pts', label: 'CETAK RAPOR PTS (TENGAH SEMESTER)', icon: <ScrollText size={17} />, category: 'output' },
-  { key: 'rekap_rapor', label: 'REKAP RAPOR SISWA', icon: <FolderArchive size={17} />, category: 'output' },
+  { key: 'rekap_rapor', label: 'REKAP NILAI RAPOR (GRAFIK)', icon: <BarChart3 size={17} />, category: 'output' },
+  { key: 'buku_induk', label: 'BUKU INDUK SISWA', icon: <BookUser size={17} />, category: 'output' },
   { key: 'piagam', label: 'PIAGAM PENGHARGAAN', icon: <Medal size={17} />, category: 'output' },
   { key: 'template_data', label: 'TEMPLATE DATA SEMUA MENU', icon: <FolderDown size={17} />, category: 'output' },
   { key: 'pengaturan', label: 'PENGATURAN', icon: <Settings size={17} />, category: 'output' },
@@ -292,8 +288,8 @@ export const Sidebar: React.FC = () => {
             <span>Instal di Laptop (Offline)</span>
           </button>
           <div className="pt-1 border-t border-slate-800">
-            <div className="font-semibold text-slate-300">SD NEGERI BALIL</div>
-            <div>Tahun Ajaran 2026/2027</div>
+            <div className="font-semibold text-slate-300 truncate">{db.sekolah.namaSekolah || 'SD NEGERI BALIL'}</div>
+            <div>Tahun Ajaran {db.sekolah.tahunPelajaran || '2026/2027'}</div>
             <div className="text-[10px] text-emerald-400 font-mono mt-0.5">Kurikulum Merdeka v2.6</div>
           </div>
         </div>

@@ -168,9 +168,7 @@ export const BackupRestoreSection: React.FC = () => {
 
   const backupItemList = [
     { label: 'Data Sekolah (Identitas & KOP)', count: '1 Lembaga' },
-    { label: 'Data Guru & Tenaga Kependidikan', count: `${db.guru.length} Guru` },
     { label: 'Data Siswa (Peserta Didik)', count: `${db.siswa.length} Siswa` },
-    { label: 'Data Kelas & Rombel', count: `${db.kelas.length} Kelas` },
     { label: 'Data Mata Pelajaran', count: `${db.mataPelajaran.length} Mapel` },
     { label: 'Tujuan Pembelajaran (TP)', count: `${db.tujuanPembelajaran.length} TP` },
     { label: 'Data Nilai Akademik Siswa', count: `${db.nilaiAkademik.length} Rekord Nilai` },
@@ -182,33 +180,33 @@ export const BackupRestoreSection: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-100">
-            <Database size={28} />
+      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-100 shrink-0">
+            <Database size={18} />
           </div>
           <div>
-            <span className="text-[11px] font-bold tracking-wider uppercase text-emerald-700">
-              Keamanan & Manajemen Data
+            <span className="text-[10px] font-bold tracking-wider uppercase text-emerald-700 block leading-none">
+              Keamanan &amp; Manajemen Data
             </span>
-            <h2 className="text-xl font-bold text-slate-800">Cadangan & Pemulihan (Backup & Restore)</h2>
-            <p className="text-xs text-slate-500">
-              Amankan seluruh database sekolah ke komputer/flashdisk offline atau pulihkan kembali saat ganti laptop.
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 leading-tight">Cadangan &amp; Pemulihan (Backup &amp; Restore)</h2>
+            <p className="text-[11px] text-slate-500">
+              Amankan database sekolah ke komputer/flashdisk offline atau pulihkan saat ganti laptop.
             </p>
           </div>
         </div>
 
         {statusMessage && (
           <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
               statusMessage.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 : 'bg-rose-50 text-rose-800 border border-rose-200'
             }`}
           >
-            {statusMessage.type === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+            {statusMessage.type === 'success' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
             <span>{statusMessage.text}</span>
           </div>
         )}
@@ -275,7 +273,7 @@ export const BackupRestoreSection: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {!firebaseUser && (
               <button
                 onClick={async () => {
@@ -289,26 +287,28 @@ export const BackupRestoreSection: React.FC = () => {
                     setTimeout(() => setStatusMessage(null), 4000);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 font-bold text-xs shadow-md transition-all cursor-pointer"
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 font-bold text-[11px] shadow-xs transition-all cursor-pointer"
               >
-                <span>Hubungkan Akun Google</span>
+                <span>Hubungkan Google</span>
               </button>
             )}
             <button
               onClick={() => syncToCloudFirestore()}
               disabled={cloudSyncStatus === 'syncing'}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs shadow-md transition-all cursor-pointer disabled:opacity-60"
+              title={cloudSyncStatus === 'syncing' ? 'Menyinkronkan ke Cloud...' : 'Unggah ke Cloud Firebase'}
+              aria-label="Unggah ke Cloud Firebase"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-xs transition-all cursor-pointer disabled:opacity-60"
             >
-              <CloudUpload size={15} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
-              <span>{cloudSyncStatus === 'syncing' ? 'Menyinkronkan...' : 'Unggah ke Cloud Firebase'}</span>
+              <CloudUpload size={13} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
             </button>
             <button
               onClick={() => loadFromCloudFirestore()}
               disabled={cloudSyncStatus === 'syncing'}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs border border-indigo-400 shadow-md transition-all cursor-pointer disabled:opacity-60"
+              title="Pulihkan dari Cloud Firebase"
+              aria-label="Pulihkan dari Cloud Firebase"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400 shadow-xs transition-all cursor-pointer disabled:opacity-60"
             >
-              <CloudDownload size={15} />
-              <span>Pulihkan dari Cloud</span>
+              <CloudDownload size={13} />
             </button>
           </div>
         </div>
@@ -368,22 +368,28 @@ export const BackupRestoreSection: React.FC = () => {
           <div className="pt-6 border-t border-slate-100 flex flex-wrap gap-2 mt-4">
             <button
               onClick={exportDatabaseJson}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Download Backup Database (.json)"
+              aria-label="Download Backup JSON"
+              className="w-8 h-8 inline-flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg transition-all shadow-xs cursor-pointer"
             >
-              <FileJson size={16} /> [ DOWNLOAD BACKUP (JSON) ]
+              <FileJson size={16} />
             </button>
             <button
               onClick={handleExportCsvPack}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Ekspor Paket Excel / CSV"
+              aria-label="Ekspor Excel / CSV"
+              className="w-8 h-8 inline-flex items-center justify-center bg-slate-800 hover:bg-slate-900 text-white rounded-lg transition-all shadow-xs cursor-pointer"
             >
-              <FileSpreadsheet size={16} /> [ EKSPOR EXCEL / CSV ]
+              <FileSpreadsheet size={16} />
             </button>
             <button
               onClick={handleDownloadFullAppHtml}
               disabled={isBuildingHtml}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs rounded-xl transition-all shadow-md cursor-pointer disabled:opacity-60"
+              title="Unduh HTML Aplikasi Utuh (.html)"
+              aria-label="Unduh HTML Aplikasi Utuh"
+              className="w-8 h-8 inline-flex items-center justify-center bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg transition-all shadow-xs cursor-pointer disabled:opacity-60"
             >
-              <FileCode2 size={16} /> [ UNDUH HTML APLIKASI UTUH (.html) ]
+              <FileCode2 size={16} />
             </button>
           </div>
         </div>
@@ -455,38 +461,45 @@ export const BackupRestoreSection: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={handleDownloadFullAppHtml}
               disabled={isBuildingHtml}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer disabled:opacity-60"
+              title={isBuildingHtml ? 'Menyiapkan...' : 'Unduh HTML Aplikasi Utuh (.html)'}
+              aria-label="Unduh HTML Aplikasi Utuh"
+              className="w-8 h-8 inline-flex items-center justify-center bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg transition-all shadow-xs cursor-pointer disabled:opacity-60"
             >
-              <Download size={14} /> {isBuildingHtml ? 'Menyiapkan...' : 'Unduh HTML Aplikasi Utuh (.html)'}
+              <Download size={15} />
             </button>
             <button
               type="button"
               onClick={handleDownloadArchiveTableHtml}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer"
+              title="Unduh Tabel Arsip Data (.html)"
+              aria-label="Unduh Tabel Arsip Data"
+              className="w-8 h-8 inline-flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg transition-all shadow-xs cursor-pointer"
             >
-              <FileSpreadsheet size={14} /> Unduh Tabel Arsip Data (.html)
+              <FileSpreadsheet size={15} />
             </button>
             <button
               type="button"
               onClick={handleCopyHtmlCode}
               disabled={isBuildingHtml}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer disabled:opacity-60"
+              title={copiedHtml ? 'Tersalin!' : 'Salin Semua Kode HTML'}
+              aria-label="Salin Semua Kode HTML"
+              className="w-8 h-8 inline-flex items-center justify-center bg-slate-800 hover:bg-slate-900 text-white rounded-lg transition-all shadow-xs cursor-pointer disabled:opacity-60"
             >
-              <Copy size={14} /> {copiedHtml ? 'Tersalin!' : 'Salin Semua Kode HTML'}
+              <Copy size={15} />
             </button>
             <button
               type="button"
               onClick={handleToggleHtmlCode}
               disabled={isBuildingHtml}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 transition-all cursor-pointer disabled:opacity-60"
+              title={showHtmlCode ? 'Sembunyikan Kode HTML' : 'Lihat Kode HTML'}
+              aria-label={showHtmlCode ? 'Sembunyikan Kode HTML' : 'Lihat Kode HTML'}
+              className="w-8 h-8 inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition-all cursor-pointer disabled:opacity-60"
             >
-              {showHtmlCode ? <EyeOff size={14} /> : <Eye size={14} />}
-              <span>{showHtmlCode ? 'Sembunyikan Kode' : 'Lihat Kode HTML'}</span>
+              {showHtmlCode ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </div>
         </div>

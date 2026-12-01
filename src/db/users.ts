@@ -1,7 +1,21 @@
-import { db } from './index.ts';
+import { db, isSqlConfigured } from './index.ts';
 import { users } from './schema.ts';
 
+const memoryUsers = new Map<string, { id: number; uid: string; email: string; createdAt: Date }>();
+let nextUserId = 1;
+
 export async function getOrCreateUser(uid: string, email: string) {
+  if (!isSqlConfigured) {
+    const existing = memoryUsers.get(uid);
+    if (existing) {
+      existing.email = email;
+      return existing;
+    }
+    const created = { id: nextUserId++, uid, email, createdAt: new Date() };
+    memoryUsers.set(uid, created);
+    return created;
+  }
+
   try {
     const result = await db
       .insert(users)

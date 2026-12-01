@@ -1,4 +1,63 @@
-import { DatabaseState } from '../types';
+import { DatabaseState, KkmGlobalSettings } from '../types';
+
+export const DEFAULT_KKM_SETTINGS: KkmGlobalSettings = {
+  deskripsiDenganRentangPredikat: true,
+  deskripsiDiawaliNamaPanggilan: true,
+  bobot: {
+    namaPenilaianTp: 'SUMATIF TUJUAN PEMBELAJARAN',
+    bobotTp: 1,
+    bobotLm: 1,
+    bobotSas: 2
+  },
+  kktpRanges: [
+    {
+      id: 'sangat_baik',
+      min: 88,
+      max: 100,
+      predikat: 'Sangat Baik',
+      labelPredikat: 'Sangat baik',
+      kalimatAwal: 'Menunjukkan penguasaan yang sangat baik dalam'
+    },
+    {
+      id: 'baik',
+      min: 74,
+      max: 87,
+      predikat: 'Baik',
+      labelPredikat: 'Baik',
+      kalimatAwal: 'Menunjukkan penguasaan yang baik dalam'
+    },
+    {
+      id: 'cukup',
+      min: 60,
+      max: 73,
+      predikat: 'Cukup',
+      labelPredikat: 'Cukup',
+      kalimatAwal: 'Menunjukkan penguasaan yang cukup dalam'
+    },
+    {
+      id: 'perlu_bimbingan',
+      min: 0,
+      max: 59,
+      predikat: 'Perlu Bimbingan',
+      labelPredikat: 'Perlu bimbingan',
+      kalimatAwal: 'Perlu bimbingan dalam'
+    }
+  ],
+  seniPilihanAktif: {
+    seniMusik: true,
+    seniRupa: true,
+    seniTeater: true,
+    seniTari: true
+  },
+  muatanLokalCount: 5,
+  muatanLokalNames: [
+    'Muatan Lokal (Bahasa Daerah & Noken Papua)',
+    '',
+    '',
+    '',
+    ''
+  ]
+};
 
 export const INITIAL_DATABASE: DatabaseState = {
   sekolah: {
@@ -11,97 +70,31 @@ export const INITIAL_DATABASE: DatabaseState = {
     nss: '-',
     fase: 'B',
     kelas: 'IV',
-    rombel: 'IV (Empat)',
-    waliKelas: 'Yohana Ibu, S.Pd',
-    nipWaliKelas: '-',
-    alamat: 'Jl.Betaabib Kabiding',
+    kelasParalel: '',
+    rombel: 'IV',
+    waliKelas: 'Selpius Nabyal, S.Pd.Gr',
+    nipWaliKelas: '199312302024211027',
+    alamat: 'Jalan Betaabib Kabiding',
     desaKelurahan: 'Kabiding',
     distrikKecamatan: 'Oksibil',
+    kabupatenLabel: 'Kabupaten',
     kabupaten: 'Pegunungan Bintang',
     provinsi: 'Papua Pegunungan',
+    faks: '-',
     kodePos: '99573',
+    telepon: '-',
     emailSekolah: 'sdnbalil.ok@gmail.com',
     website: '-',
-    namaKepalaSekolah: 'Charles Dedenip uropmabin',
-    nipKepalaSekolah: '19012311991081001',
+    namaKepalaSekolah: 'Wihelmina Rumbiak, S.Pd.Gr',
+    nipKepalaSekolah: '-',
     tahunPelajaran: '2026/2027',
     semester: 'Genap',
     logoUrl: '',
     tempatRapor: 'Oksibil',
-    tanggalRapor: '25 Juli 2021'
+    tanggalRapor: '10 Juli 2026',
+    tempatTanggalRapor: 'Oksibil, 10 Juli 2026'
   },
-  guru: [
-    {
-      idGuru: 'G001',
-      nip: '19960816 202203 1 004',
-      namaGuru: 'Agus Rama, S.Pd.Gr.',
-      jenisKelamin: 'L',
-      tempatLahir: 'Oksibil',
-      tanggalLahir: '1996-08-16',
-      pendidikan: 'S1 PGSD',
-      jabatan: 'Wali Kelas IV',
-      mataPelajaran: 'Guru Kelas / Bahasa Indonesia',
-      kelas: 'IV',
-      status: 'PNS',
-      noHp: '081248991201'
-    },
-    {
-      idGuru: 'G002',
-      nip: '19950312 202102 1 005',
-      namaGuru: 'Selpius Nabyal, S.Pd.Gr.',
-      jenisKelamin: 'L',
-      tempatLahir: 'Balil',
-      tanggalLahir: '1995-03-12',
-      pendidikan: 'S1 Pendidikan Guru Sekolah Dasar',
-      jabatan: 'Pengembang Sistem & Guru Kelas V',
-      mataPelajaran: 'Guru Kelas / IPAS & Matematika',
-      kelas: 'V',
-      status: 'PNS',
-      noHp: '082199887766'
-    },
-    {
-      idGuru: 'G003',
-      nip: '19890415 201504 2 003',
-      namaGuru: 'Maria Kalakmabin, S.Pd.',
-      jenisKelamin: 'P',
-      tempatLahir: 'Oksibil',
-      tanggalLahir: '1989-04-15',
-      pendidikan: 'S1 PGSD',
-      jabatan: 'Guru Kelas III & PAI/Agama',
-      mataPelajaran: 'Pendidikan Agama Kristen',
-      kelas: 'III',
-      status: 'PNS',
-      noHp: '081344556677'
-    },
-    {
-      idGuru: 'G004',
-      nip: '19921102 202012 1 002',
-      namaGuru: 'Lukas Tapyor, S.Pd.',
-      jenisKelamin: 'L',
-      tempatLahir: 'Kiwirok',
-      tanggalLahir: '1992-11-02',
-      pendidikan: 'S1 Pendidikan Jasmani',
-      jabatan: 'Guru PJOK',
-      mataPelajaran: 'Pendidikan Jasmani (PJOK)',
-      kelas: 'IV',
-      status: 'PPPK',
-      noHp: '085244112233'
-    },
-    {
-      idGuru: 'G005',
-      nip: '-',
-      namaGuru: 'Yohana Uropmabin, S.Pd.',
-      jenisKelamin: 'P',
-      tempatLahir: 'Borme',
-      tanggalLahir: '1998-05-20',
-      pendidikan: 'S1 Pendidikan Bahasa Inggris',
-      jabatan: 'Guru Bahasa Inggris & Seni',
-      mataPelajaran: 'Bahasa Inggris / Seni Budaya',
-      kelas: 'IV',
-      status: 'Honorer',
-      noHp: '082399113344'
-    }
-  ],
+  guru: [],
   siswa: [
     {
       idSiswa: 'S001',
@@ -516,10 +509,13 @@ export const INITIAL_DATABASE: DatabaseState = {
     { kode: 'BI', mataPelajaran: 'Bahasa Indonesia', kelompok: 'Wajib', urutan: 3, kkm: 75 },
     { kode: 'MTK', mataPelajaran: 'Matematika', kelompok: 'Wajib', urutan: 4, kkm: 75 },
     { kode: 'IPAS', mataPelajaran: 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', kelompok: 'Wajib', urutan: 5, kkm: 75 },
-    { kode: 'PJOK', mataPelajaran: 'Pendidikan Jasmani, Olahraga, dan Kesehatan', kelompok: 'Wajib', urutan: 6, kkm: 75 },
-    { kode: 'SENI', mataPelajaran: 'Seni dan Budaya (Seni Rupa & Musik)', kelompok: 'Wajib', urutan: 7, kkm: 75 },
-    { kode: 'B.ING', mataPelajaran: 'Bahasa Inggris', kelompok: 'Pilihan', urutan: 8, kkm: 75 },
-    { kode: 'MULOK', mataPelajaran: 'Muatan Lokal (Bahasa Daerah & Noken Papua)', kelompok: 'Muatan Lokal', urutan: 9, kkm: 75 }
+    { kode: 'SENI-MUSIK', mataPelajaran: 'Seni Musik', kelompok: 'Pilihan', urutan: 6, kkm: 75 },
+    { kode: 'SENI-RUPA', mataPelajaran: 'Seni Rupa', kelompok: 'Pilihan', urutan: 7, kkm: 75 },
+    { kode: 'SENI-TEATER', mataPelajaran: 'Seni Teater', kelompok: 'Pilihan', urutan: 8, kkm: 75 },
+    { kode: 'SENI-TARI', mataPelajaran: 'Seni Tari', kelompok: 'Pilihan', urutan: 9, kkm: 75 },
+    { kode: 'PJOK', mataPelajaran: 'Pendidikan Jasmani, Olahraga, dan Kesehatan', kelompok: 'Wajib', urutan: 10, kkm: 75 },
+    { kode: 'B.ING', mataPelajaran: 'Bahasa Inggris', kelompok: 'Pilihan', urutan: 11, kkm: 75 },
+    { kode: 'MULOK', mataPelajaran: 'Muatan Lokal (Bahasa Daerah & Noken Papua)', kelompok: 'Muatan Lokal', urutan: 12, kkm: 75 }
   ],
   tujuanPembelajaran: [
     {
@@ -643,10 +639,34 @@ export const INITIAL_DATABASE: DatabaseState = {
     {
       id: 'TP010',
       kodeTp: 'TP010',
-      mataPelajaran: 'Seni dan Budaya (Seni Rupa & Musik)',
+      mataPelajaran: 'Seni Rupa',
       fase: 'B',
       kelas: 'IV',
       tujuanPembelajaran: 'Siswa mampu mengeksplorasi motif seni ragam hias khas Papua dan anyaman noken.'
+    },
+    {
+      id: 'TP010B',
+      kodeTp: 'TP010B',
+      mataPelajaran: 'Seni Musik',
+      fase: 'B',
+      kelas: 'IV',
+      tujuanPembelajaran: 'Siswa mampu menyanyikan lagu daerah dan memperagakan pola irama musik sederhana dengan percaya diri.'
+    },
+    {
+      id: 'TP010C',
+      kodeTp: 'TP010C',
+      mataPelajaran: 'Seni Teater',
+      fase: 'B',
+      kelas: 'IV',
+      tujuanPembelajaran: 'Siswa mampu menirukan ekspresi tokoh, gerak tubuh, dan dialog sederhana dalam pementasan teater anak.'
+    },
+    {
+      id: 'TP010D',
+      kodeTp: 'TP010D',
+      mataPelajaran: 'Seni Tari',
+      fase: 'B',
+      kelas: 'IV',
+      tujuanPembelajaran: 'Siswa mampu memeragakan gerak tari daerah secara berirama dengan memperhatikan pola lantai dan kekompakan.'
     },
     {
       id: 'TP011',
@@ -782,7 +802,7 @@ export const INITIAL_DATABASE: DatabaseState = {
       kelas: 'IV',
       nisn: '0098765432',
       namaSiswa: 'Markus Nabyal',
-      mataPelajaran: 'Seni dan Budaya (Seni Rupa & Musik)',
+      mataPelajaran: 'Seni Rupa',
       formatif: 87,
       sumatif: 87,
       ph1: 86, ph2: 88, ph3: 87, pts: 87, pas: 87, praktik: 88,
@@ -1455,26 +1475,11 @@ export const INITIAL_DATABASE: DatabaseState = {
     {
       username: 'SelNab',
       password: '1230',
-      namaLengkap: 'Selpius Nabyal, S.Pd.Gr.',
+      namaLengkap: 'Selpius Nabyal,S.Pd.Gr',
       role: 'Administrator',
       nip: '19950312 202102 1 005',
       createdAt: '2026-07-01'
-    },
-    {
-      username: 'agusrama',
-      password: '1234',
-      namaLengkap: 'Agus Rama, S.Pd.Gr.',
-      role: 'Wali Kelas',
-      nip: '19960816 202203 1 004',
-      createdAt: '2026-07-01'
-    },
-    {
-      username: 'kepsek',
-      password: '1234',
-      namaLengkap: 'Agustinus Kalakmabin, S.Pd.',
-      role: 'Kepala Sekolah',
-      nip: '19780512 200501 1 008',
-      createdAt: '2026-07-01'
     }
-  ]
+  ],
+  kkmSettings: DEFAULT_KKM_SETTINGS
 };

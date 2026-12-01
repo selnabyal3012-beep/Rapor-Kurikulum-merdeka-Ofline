@@ -1,4 +1,5 @@
 import { DatabaseState } from '../types';
+import { OFFLINE_BUNDLE_CACHE } from './offlineStorage';
 
 function escapeHtml(val: unknown): string {
   const str = val === null || val === undefined ? '' : String(val);
@@ -98,26 +99,6 @@ export function generateFullAppHtml(db: DatabaseState): string {
       sekolahRows.map((r, i) => [i + 1, r[0], r[1]])
     ),
     renderTableSection(
-      'guru',
-      '2. Data Guru & Tenaga Kependidikan',
-      'Daftar guru, wali kelas, dan guru mata pelajaran.',
-      ['No', 'ID Guru', 'NIP', 'Nama Lengkap', 'JK', 'Tempat/Tgl Lahir', 'Pendidikan', 'Jabatan', 'Mapel', 'Kelas', 'Status', 'No HP'],
-      (db.guru || []).map((g, i) => [
-        i + 1,
-        g.idGuru,
-        g.nip,
-        g.namaGuru,
-        g.jenisKelamin,
-        `${g.tempatLahir || '-'}, ${g.tanggalLahir || '-'}`,
-        g.pendidikan,
-        g.jabatan,
-        g.mataPelajaran,
-        g.kelas,
-        g.status,
-        g.noHp
-      ])
-    ),
-    renderTableSection(
       'siswa',
       '3. Data Siswa (Peserta Didik)',
       'Biodata lengkap peserta didik beserta pekerjaan orang tua dan wali.',
@@ -160,22 +141,6 @@ export function generateFullAppHtml(db: DatabaseState): string {
         s.pekerjaanWali || '-',
         s.alamat,
         s.statusSiswa
-      ])
-    ),
-    renderTableSection(
-      'kelas',
-      '4. Data Kelas & Rombongan Belajar',
-      'Daftar kelas aktif, fase, wali kelas, dan jumlah peserta didik.',
-      ['No', 'ID Kelas', 'Kelas', 'Fase', 'Wali Kelas', 'Tahun Pelajaran', 'Semester', 'Jumlah Siswa'],
-      (db.kelas || []).map((k, i) => [
-        i + 1,
-        k.idKelas,
-        k.namaKelas,
-        k.fase,
-        k.waliKelas,
-        k.tahunPelajaran,
-        k.semester,
-        k.jumlahSiswa
       ])
     ),
     renderTableSection(
@@ -394,7 +359,6 @@ export function generateFullAppHtml(db: DatabaseState): string {
   const navLinks = [
     ['all', 'Semua Data'],
     ['sekolah', 'Sekolah'],
-    ['guru', `Guru (${(db.guru || []).length})`],
     ['siswa', `Siswa (${(db.siswa || []).length})`],
     ['kelas', `Kelas (${(db.kelas || []).length})`],
     ['mapel', `Mapel (${(db.mataPelajaran || []).length})`],
@@ -661,7 +625,6 @@ export function generateFullAppHtml(db: DatabaseState): string {
 
   <main class="container">
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">Guru & Tendik</div><div class="kpi-val">${(db.guru || []).length}</div></div>
       <div class="kpi-card"><div class="kpi-label">Peserta Didik</div><div class="kpi-val">${(db.siswa || []).length}</div></div>
       <div class="kpi-card"><div class="kpi-label">Kelas</div><div class="kpi-val">${(db.kelas || []).length}</div></div>
       <div class="kpi-card"><div class="kpi-label">Mata Pelajaran</div><div class="kpi-val">${(db.mataPelajaran || []).length}</div></div>
@@ -775,16 +738,38 @@ export async function buildFullAppBundleHtml(db: DatabaseState): Promise<string>
   let baseHtml = '';
 
   if (window.location.protocol !== 'file:') {
-    try {
-      const resp = await fetch('/aplikasi-rapor-lengkap.html', { cache: 'no-store' });
-      if (resp.ok) {
-        const text = await resp.text();
-        if (text.includes('__EMBEDDED_RAPOR_DATA_SLOT__') || text.includes('id="root"')) {
-          baseHtml = text;
+    if (navigator.onLine !== false) {
+      try {
+        const resp = await fetch('/aplikasi-rapor-lengkap.html');
+        if (resp.ok) {
+          const text = await resp.text();
+          if (text.includes('__EMBEDDED_RAPOR_DATA_SLOT__') || text.includes('id="root"')) {
+            baseHtml = text;
+            if (typeof caches !== 'undefined') {
+              caches
+                .open(OFFLINE_BUNDLE_CACHE)
+                .then((c) => c.put('/aplikasi-rapor-lengkap.html', new Response(text, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })))
+                .catch(() => {});
+            }
+          }
         }
+      } catch {
+        // Fall through to Cache Storage fallback
       }
-    } catch {
-      // Fallback below if offline or unavailable
+    }
+
+    if (!baseHtml && typeof caches !== 'undefined') {
+      try {
+        const cachedResp = await caches.match('/aplikasi-rapor-lengkap.html');
+        if (cachedResp) {
+          const text = await cachedResp.text();
+          if (text.includes('__EMBEDDED_RAPOR_DATA_SLOT__') || text.includes('id="root"')) {
+            baseHtml = text;
+          }
+        }
+      } catch {
+        // Fallback below if unavailable
+      }
     }
   }
 

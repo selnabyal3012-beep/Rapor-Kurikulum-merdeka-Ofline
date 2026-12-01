@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
 import {
-  BookMarked,
-  CheckCircle2,
   CheckSquare,
   Square,
   Filter,
-  Sparkles,
   RotateCcw,
   ChevronDown,
   ChevronUp,
-  Info
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
@@ -20,11 +18,10 @@ interface SubjectPrintFilterBarProps {
 
 export const SubjectPrintFilterBar: React.FC<SubjectPrintFilterBarProps> = ({
   className = '',
-  compact = false
+  compact = true
 }) => {
   const {
     db,
-    selectedMapelForPrint,
     toggleMapelForPrint,
     setMapelPrintPreset,
     isMapelActiveForPrint,
@@ -32,228 +29,196 @@ export const SubjectPrintFilterBar: React.FC<SubjectPrintFilterBarProps> = ({
   } = useApp();
 
   const [isOpen, setIsOpen] = useState(!compact);
+  const [isHidden, setIsHidden] = useState(false);
 
   const totalMapel = db.mataPelajaran.length;
   const activeCount = printableMataPelajaran.length;
 
   const wajibCount = db.mataPelajaran.filter((m) => m.kelompok === 'Wajib').length;
-  const pilihanCount = db.mataPelajaran.filter((m) => m.kelompok === 'Pilihan').length;
-  const mulokCount = db.mataPelajaran.filter((m) => m.kelompok === 'Muatan Lokal').length;
-
   const activePilihanCount = printableMataPelajaran.filter((m) => m.kelompok === 'Pilihan').length;
   const activeMulokCount = printableMataPelajaran.filter((m) => m.kelompok === 'Muatan Lokal').length;
 
+  if (isHidden) {
+    return (
+      <div className={`flex items-center justify-end no-print ${className}`}>
+        <button
+          type="button"
+          onClick={() => setIsHidden(false)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold shadow-2xs cursor-pointer transition-colors"
+          title="Tampilkan Filter Mata Pelajaran"
+        >
+          <Eye size={12} />
+          <span>Filter Mapel ({activeCount}/{totalMapel})</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`bg-gradient-to-r from-blue-50/80 via-slate-50 to-indigo-50/70 border border-blue-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3.5 no-print transition-all ${className}`}
+      className={`bg-gradient-to-r from-blue-50/90 via-white to-indigo-50/80 border border-blue-200 rounded-xl px-3 py-2 shadow-xs no-print transition-all ${className}`}
     >
-      {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-blue-600 text-white shadow-xs">
-            <BookMarked size={17} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-tight flex items-center gap-1.5">
-                <Filter size={13} className="text-blue-600" />
-                Filter Mata Pelajaran Pilihan (Sesuai Keadaan Sekolah)
-              </h4>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-300">
-                {activeCount} dari {totalMapel} Mapel Dicetak
-              </span>
-              {activePilihanCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
-                  {activePilihanCount} Mapel Pilihan Aktif
-                </span>
-              )}
-              {activeMulokCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  {activeMulokCount} Mulok Aktif
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Sesuaikan mata pelajaran yang dicantumkan pada rapor dengan keadaan guru & muatan di satuan pendidikan Anda. Nomor urut rapor akan otomatis rapi (1, 2, 3...).
-            </p>
-          </div>
-        </div>
+      {/* Baris Tunggal Ramping: Judul Ringkas + Preset Cepat + Toggle Checklist + Sembunyikan */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-black text-slate-800 uppercase tracking-tight mr-0.5">
+            <Filter size={12} className="text-blue-600" />
+            <span>Mapel Rapor:</span>
+          </span>
 
-        {/* Toggle Collapse & Reset */}
-        <div className="flex items-center gap-2">
+          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200">
+            {activeCount}/{totalMapel}
+          </span>
+
+          <div className="h-4 w-px bg-slate-200 mx-0.5 hidden sm:block" />
+
+          {/* Preset Cepat Ramping */}
           <button
             type="button"
             onClick={() => setMapelPrintPreset('semua')}
-            title="Kembalikan ke semua mata pelajaran aktif"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+            className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              activeCount === totalMapel
+                ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+            title="Tampilkan semua mata pelajaran"
+          >
+            Semua ({totalMapel})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapelPrintPreset('wajib_saja')}
+            className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              activeCount === wajibCount && activePilihanCount === 0 && activeMulokCount === 0
+                ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+            }`}
+            title="Hanya mata pelajaran wajib"
+          >
+            Wajib ({wajibCount})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapelPrintPreset('wajib_pilihan')}
+            className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              activePilihanCount > 0 && activeMulokCount === 0
+                ? 'bg-purple-600 text-white border-purple-600 shadow-2xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-purple-50'
+            }`}
+            title="Wajib + Bahasa Inggris (Pilihan)"
+          >
+            + B.Inggris
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapelPrintPreset('wajib_mulok')}
+            className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              activeMulokCount > 0 && activePilihanCount === 0
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+            }`}
+            title="Wajib + Muatan Lokal (Papua)"
+          >
+            + Mulok
+          </button>
+        </div>
+
+        {/* Tombol Ramping Kanan: Pilih Satuan + Reset + Sembunyikan */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            className={`h-7 px-2 inline-flex items-center gap-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+              isOpen
+                ? 'bg-slate-800 text-white border-slate-800'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+            title={isOpen ? 'Tutup daftar centang mapel' : 'Pilih mata pelajaran satu per satu'}
+          >
+            <span>{isOpen ? 'Tutup' : 'Pilih Mapel'}</span>
+            {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapelPrintPreset('semua')}
+            title="Reset: Aktifkan semua mata pelajaran"
+            aria-label="Reset Semua Mata Pelajaran"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-white text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 transition-colors cursor-pointer"
           >
             <RotateCcw size={12} />
-            <span>Reset Semua</span>
           </button>
-          {compact && (
-            <button
-              type="button"
-              onClick={() => setIsOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 shadow-xs cursor-pointer"
-            >
-              <span>{isOpen ? 'Tutup Pilihan' : 'Ubah Pilihan Mapel'}</span>
-              {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
-          )}
+
+          <button
+            type="button"
+            onClick={() => setIsHidden(true)}
+            title="Sembunyikan panel filter mapel"
+            aria-label="Sembunyikan Filter Mapel"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-white text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+          >
+            <EyeOff size={12} />
+          </button>
         </div>
       </div>
 
-      {/* Body Content */}
+      {/* Daftar Checklist Ramping (Hanya muncul saat tombol "Pilih Mapel" diklik) */}
       {isOpen && (
-        <div className="space-y-3 pt-2 border-t border-blue-100/80">
-          {/* Quick Presets Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-extrabold text-slate-600 flex items-center gap-1 mr-1">
-              <Sparkles size={13} className="text-amber-500" />
-              Preset Cepat Keadaan:
-            </span>
+        <div className="mt-2 pt-2 border-t border-blue-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-1.5">
+          {db.mataPelajaran.map((m, idx) => {
+            const isActive = isMapelActiveForPrint(m.mataPelajaran);
+            const isPilihan = m.kelompok === 'Pilihan';
+            const isMulok = m.kelompok === 'Muatan Lokal';
 
-            <button
-              type="button"
-              onClick={() => setMapelPrintPreset('semua')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                activeCount === totalMapel
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs ring-2 ring-blue-300'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              ⚡ Semua Mapel (Lengkap: {totalMapel})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMapelPrintPreset('wajib_saja')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                activeCount === wajibCount && activePilihanCount === 0 && activeMulokCount === 0
-                  ? 'bg-amber-600 text-white border-amber-600 shadow-xs ring-2 ring-amber-300'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
-              }`}
-              title="Gunakan jika sekolah hanya mengajarkan mata pelajaran wajib"
-            >
-              📌 Hanya Mapel Wajib ({wajibCount} Mapel)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMapelPrintPreset('wajib_pilihan')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                activePilihanCount > 0 && activeMulokCount === 0
-                  ? 'bg-purple-600 text-white border-purple-600 shadow-xs ring-2 ring-purple-300'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-purple-50'
-              }`}
-              title="Wajib ditambah Bahasa Inggris (Pilihan)"
-            >
-              🇬🇧 Wajib + Bhs Inggris (Pilihan)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMapelPrintPreset('wajib_mulok')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                activeMulokCount > 0 && activePilihanCount === 0
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs ring-2 ring-emerald-300'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
-              }`}
-              title="Wajib ditambah Muatan Lokal (Bahasa Daerah & Noken Papua)"
-            >
-              🌿 Wajib + Muatan Lokal (Papua)
-            </button>
-          </div>
-
-          {/* Subject Badges Checkbox Grid */}
-          <div className="bg-white/90 p-3 rounded-xl border border-slate-200/80 space-y-2">
-            <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Info size={12} className="text-blue-500" />
-                Klik tombol mata pelajaran di bawah untuk mencentang/membatalkan cetak rapor:
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">
-                Aktif: {activeCount} Mapel
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-              {db.mataPelajaran.map((m, idx) => {
-                const isActive = isMapelActiveForPrint(m.mataPelajaran);
-                const isPilihan = m.kelompok === 'Pilihan';
-                const isMulok = m.kelompok === 'Muatan Lokal';
-
-                return (
-                  <button
-                    key={m.kode || m.mataPelajaran || idx}
-                    type="button"
-                    onClick={() => toggleMapelForPrint(m.mataPelajaran)}
-                    className={`flex items-start gap-2.5 p-2 rounded-xl text-left border transition-all cursor-pointer ${
-                      isActive
-                        ? isPilihan
-                          ? 'bg-purple-50/80 border-purple-300 text-purple-950 shadow-2xs hover:bg-purple-100/70'
+            return (
+              <button
+                key={m.kode || m.mataPelajaran || idx}
+                type="button"
+                onClick={() => toggleMapelForPrint(m.mataPelajaran)}
+                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-left border transition-colors cursor-pointer ${
+                  isActive
+                    ? isPilihan
+                      ? 'bg-purple-50 border-purple-300 text-purple-950 hover:bg-purple-100'
+                      : isMulok
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950 hover:bg-emerald-100'
+                      : 'bg-blue-50 border-blue-200 text-slate-900 hover:bg-blue-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100 line-through opacity-70'
+                }`}
+                title={`${m.mataPelajaran} (${m.kelompok}) — Klik untuk ${isActive ? 'sembunyikan' : 'tampilkan'}`}
+              >
+                <span className="shrink-0">
+                  {isActive ? (
+                    <CheckSquare
+                      size={13}
+                      className={
+                        isPilihan
+                          ? 'text-purple-600'
                           : isMulok
-                          ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950 shadow-2xs hover:bg-emerald-100/70'
-                          : 'bg-blue-50/80 border-blue-300 text-slate-900 shadow-2xs hover:bg-blue-100/70'
-                        : 'bg-slate-50/60 border-slate-200 text-slate-400 hover:bg-slate-100/80 line-through opacity-70'
-                    }`}
-                  >
-                    <div className="pt-0.5 shrink-0">
-                      {isActive ? (
-                        <CheckSquare
-                          size={15}
-                          className={
-                            isPilihan
-                              ? 'text-purple-600'
-                              : isMulok
-                              ? 'text-emerald-600'
-                              : 'text-blue-600'
-                          }
-                        />
-                      ) : (
-                        <Square size={15} className="text-slate-400" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold leading-tight break-words">
-                          {m.mataPelajaran}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <span
-                          className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded ${
-                            isPilihan
-                              ? 'bg-purple-200 text-purple-900 font-black'
-                              : isMulok
-                              ? 'bg-emerald-200 text-emerald-900 font-black'
-                              : 'bg-blue-200/90 text-blue-900'
-                          }`}
-                        >
-                          {m.kelompok}
-                        </span>
-                        {!isActive && (
-                          <span className="text-[9px] text-rose-600 font-bold">
-                            (Dilewati / Tidak Dicetak)
-                          </span>
-                        )}
-                        {isActive && isPilihan && (
-                          <span className="text-[9px] text-purple-700 font-semibold">
-                            ✓ Dicetak di Rapor
-                          </span>
-                        )}
-                        {isActive && isMulok && (
-                          <span className="text-[9px] text-emerald-700 font-semibold">
-                            ✓ Dicetak di Rapor
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                          ? 'text-emerald-600'
+                          : 'text-blue-600'
+                      }
+                    />
+                  ) : (
+                    <Square size={13} className="text-slate-400" />
+                  )}
+                </span>
+                <span className="text-[11px] font-bold truncate flex-1">{m.mataPelajaran}</span>
+                <span
+                  className={`text-[9px] font-extrabold px-1 py-0.2 rounded shrink-0 ${
+                    isPilihan
+                      ? 'bg-purple-200 text-purple-900'
+                      : isMulok
+                      ? 'bg-emerald-200 text-emerald-900'
+                      : 'bg-blue-200/80 text-blue-900'
+                  }`}
+                >
+                  {isMulok ? 'Mulok' : m.kelompok}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

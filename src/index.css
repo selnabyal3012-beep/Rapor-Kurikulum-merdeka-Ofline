@@ -12,6 +12,12 @@
   --app-ui-font-scale: 100%;
   --app-ui-font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --print-page-size: 215mm 330mm;
+  --paper-width-mm: 215;
+  --paper-height-mm: 330;
+  --paper-content-height-mm: 286;
+  --paper-printable-height-mm: 286;
+  --print-scale: 1;
+  --paper-width-scale: 1;
   --print-margin-top: 20mm;
   --print-margin-right: 20mm;
   --print-margin-bottom: 20mm;
@@ -107,16 +113,27 @@ html.dark {
 
 @media screen {
   .report-paper-sheet {
+    width: calc(var(--paper-width-mm, 215) * var(--paper-width-scale, 1) * 1mm);
+    max-width: none;
+    min-height: calc(var(--paper-height-mm, 330) * 1mm);
     padding: var(--print-margin-top, 20mm) var(--print-margin-right, 20mm) var(--print-margin-bottom, 20mm) var(--print-margin-left, 25mm);
-    transition: max-width 0.2s ease, min-height 0.2s ease, padding 0.2s ease;
+    zoom: var(--screen-paper-zoom, var(--print-scale, 1));
+    transition: width 0.18s ease, min-height 0.18s ease, padding 0.18s ease;
+    box-sizing: border-box;
   }
 
-  .report-paper-sheet--portrait {
-    max-width: 56rem; /* ~896px proporsional F4/A4 Vertikal */
-  }
-
+  .report-paper-sheet--portrait,
   .report-paper-sheet--landscape {
-    max-width: 76rem; /* ~1216px proporsional F4/A4 Horizontal */
+    max-width: none;
+  }
+
+  .report-cover-page {
+    height: calc(var(--paper-content-height-mm, 286) * 1mm);
+    min-height: calc(var(--paper-content-height-mm, 286) * 1mm);
+  }
+
+  .report-identity-sheet {
+    min-height: calc(var(--paper-content-height-mm, 286) * 1mm);
   }
 }
 
@@ -126,7 +143,28 @@ html.dark {
   .report-paper-sheet--landscape {
     padding: 0 !important;
     max-width: 100% !important;
-    width: 100% !important;
+    width: calc(100% * var(--paper-width-scale, 1)) !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    zoom: var(--print-scale, 1);
+  }
+
+  .report-cover-page {
+    height: calc(var(--paper-printable-height-mm, 286) * 1mm) !important;
+    max-height: calc(var(--paper-printable-height-mm, 286) * 1mm) !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .report-identity-sheet {
+    min-height: calc(var(--paper-printable-height-mm, 286) * 1mm) !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 }
 
@@ -217,6 +255,11 @@ html.dark {
     background-color: #ffffff !important;
   }
 
+  .print-student-container:last-child .print-last-sheet {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
   .print-page-break-before {
     page-break-before: always !important;
     break-before: page !important;
@@ -224,14 +267,10 @@ html.dark {
     display: block !important;
   }
 
-  /* Prevent awkward cuts inside cards, table rows, and signature boxes */
+  /* Prevent awkward cuts inside rows, cover, and signature boxes (not whole tables/pages) */
   .print-avoid-break,
-  .printable-area,
   .report-cover-page,
-  table,
   tr,
-  td,
-  th,
   .signature-box,
   .catatan-box {
     page-break-inside: avoid !important;
@@ -245,6 +284,43 @@ html.dark {
     max-width: 100% !important;
     margin: 0 auto !important;
     background-color: #ffffff !important;
+  }
+
+  /* ONLY print the white Rapor paper area cleanly — pure white background everywhere */
+  .printable-print-zone,
+  .report-preview-zoom-stage,
+  .print-student-container {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .report-paper-sheet,
+  .report-typography-scope,
+  .report-typography-scope div:not(.no-print),
+  .report-typography-scope section,
+  .report-typography-scope table,
+  .report-typography-scope thead,
+  .report-typography-scope tbody,
+  .report-typography-scope tfoot,
+  .report-typography-scope tr,
+  .report-typography-scope th,
+  .report-typography-scope td {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    box-shadow: none !important;
+  }
+
+  .report-paper-sheet {
+    border: none !important;
+    outline: none !important;
+    border-radius: 0 !important;
+    color: #000000 !important;
   }
 
   /* Force table borders and clean rendering */

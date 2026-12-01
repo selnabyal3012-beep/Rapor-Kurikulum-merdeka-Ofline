@@ -36,7 +36,8 @@ import {
   FileSpreadsheet,
   Users,
   X,
-  Trash2
+  Trash2,
+  Printer
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePWA } from '../hooks/usePWA';
@@ -75,6 +76,7 @@ export const Header: React.FC = () => {
     globalSaveStatus,
     lastSavedTime,
     openReportPreview,
+    triggerQuickPrint,
     openClearDataModal,
     actionToolbarMode,
     setActionToolbarMode,
@@ -136,111 +138,111 @@ export const Header: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {/* PENGATURAN TAMPILAN: PC, HP, FULL */}
-            <div className="flex items-center bg-slate-800/90 p-1 rounded-xl border border-slate-700/80 shadow-xs">
+            <div className="flex items-center bg-slate-800/90 p-0.5 rounded-lg border border-slate-700/80 shadow-xs">
               <button
                 onClick={() => setDisplayMode('pc')}
                 title="Tampilan Mode PC (Desktop): Tampilan standar monitor & laptop guru"
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-label="Mode Tampilan PC"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   displayMode === 'pc'
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <Monitor size={13} />
-                <span>PC</span>
+                <Monitor size={14} />
               </button>
 
               <button
                 onClick={() => setDisplayMode('hp')}
                 title="Tampilan Mode HP (Smartphone): Tampilan ramah ponsel, drawer mobile & navigasi sentuh"
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-label="Mode Tampilan HP"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   displayMode === 'hp'
                     ? 'bg-emerald-600 text-white shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <Smartphone size={13} />
-                <span>HP</span>
+                <Smartphone size={14} />
               </button>
 
               <button
                 onClick={() => setDisplayMode('full')}
                 title="Tampilan Mode FULL (Layar Penuh): Ruang kerja maksimal tanpa batas tepi untuk tabel nilai"
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-label="Mode Tampilan Penuh"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   displayMode === 'full'
                     ? 'bg-purple-600 text-white shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <Maximize2 size={13} />
-                <span>FULL</span>
+                <Maximize2 size={14} />
               </button>
 
               {/* Fullscreen API Toggle Button */}
               <button
                 onClick={toggleFullscreen}
                 title={isFullscreen ? 'Keluar dari Layar Penuh Browser' : 'Aktifkan Layar Penuh Browser'}
-                className="ml-0.5 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700 transition-colors cursor-pointer"
+                aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh Browser'}
+                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-700 transition-colors cursor-pointer"
               >
-                {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </button>
             </div>
 
             {/* PENGATURAN BILAH TOMBOL AKSI: PENUH / RAMPING / SEMBUNYI */}
-            <div className="flex items-center bg-slate-800/90 p-1 rounded-xl border border-slate-700/80 shadow-xs" title="Atur tampilan tombol aksi pada semua tabel data: Penuh, Ramping, atau Sembunyikan">
-              <span className="text-[10px] font-bold text-slate-400 px-1.5 uppercase hidden xl:inline">Bilah Aksi:</span>
+            <div className="flex items-center bg-slate-800/90 p-0.5 rounded-lg border border-slate-700/80 shadow-xs" title="Atur tampilan bilah tombol aksi pada semua tabel data">
               <button
                 onClick={() => setActionToolbarMode('full')}
                 title="Tampilkan tombol aksi penuh & lengkap di semua menu data"
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                aria-label="Bilah Aksi Penuh"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   actionToolbarMode === 'full'
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <SlidersHorizontal size={12} />
-                <span className="hidden sm:inline">Penuh</span>
+                <SlidersHorizontal size={13} />
               </button>
 
               <button
                 onClick={() => setActionToolbarMode('compact')}
-                title="Rampingkan tombol aksi (hanya tampilkan tombol penting untuk menghemat ruang)"
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                title="Rampingkan bilah tombol aksi untuk menghemat ruang kerja"
+                aria-label="Bilah Aksi Ramping"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   actionToolbarMode === 'compact'
                     ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <Minimize2 size={12} />
-                <span className="hidden sm:inline">Ramping</span>
+                <Minimize2 size={13} />
               </button>
 
               <button
                 onClick={() => setActionToolbarMode('hidden')}
-                title="Sembunyikan bilah tombol aksi untuk ruang kerja data maksimal (bisa dimunculkan kembali kapan saja)"
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                title="Sembunyikan bilah tombol aksi untuk ruang kerja data maksimal"
+                aria-label="Sembunyikan Bilah Aksi"
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all cursor-pointer ${
                   actionToolbarMode === 'hidden'
                     ? 'bg-rose-600 text-white shadow-xs'
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
                 }`}
               >
-                <EyeOff size={12} />
-                <span className="hidden sm:inline">Sembunyi</span>
+                <EyeOff size={13} />
               </button>
             </div>
 
             {/* Tombol Simpan Semua Data & Status Penyimpanan */}
-            <div className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1">
               <button
                 onClick={saveAllData}
                 disabled={globalSaveStatus === 'saving'}
                 title="Simpan seluruh data ke database lokal (Ctrl+S)"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-xs cursor-pointer border border-emerald-400 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
+                aria-label="Simpan Semua Data"
+                className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-xs cursor-pointer border border-emerald-400 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <Save size={12} />
-                <span>SIMPAN</span>
+                <Save size={14} />
               </button>
               <SaveStatusIndicator
                 status={globalSaveStatus}
@@ -260,47 +262,45 @@ export const Header: React.FC = () => {
                   ? `Sinkronkan ke Cloud Firebase Firestore (Terakhir: ${lastCloudSyncTime})`
                   : 'Sinkronkan data ke Cloud Firebase Firestore'
               }
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer border active:scale-95 disabled:opacity-60 ${
+              aria-label="Sinkronisasi Cloud"
+              className={`w-7 h-7 inline-flex items-center justify-center rounded-lg transition-all shadow-xs cursor-pointer border active:scale-95 disabled:opacity-60 ${
                 cloudSyncStatus === 'synced'
                   ? 'bg-cyan-700 hover:bg-cyan-600 text-white border-cyan-400'
                   : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400'
               }`}
             >
-              <CloudUpload size={12} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
-              <span className="hidden sm:inline">
-                {cloudSyncStatus === 'syncing' ? 'SYNC...' : 'CLOUD'}
-              </span>
+              <CloudUpload size={14} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
             </button>
 
             {/* Tombol Pintas Google Sheets */}
             <button
               onClick={() => setActiveMenu('google_sheets')}
               title="Buka Integrasi Google Sheets & Google Drive (Impor / Ekspor Data)"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold transition-all shadow-xs cursor-pointer border border-emerald-400 active:scale-95"
+              aria-label="Google Sheets"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white transition-all shadow-xs cursor-pointer border border-emerald-400 active:scale-95"
             >
-              <FileSpreadsheet size={12} className="text-emerald-200" />
-              <span className="hidden sm:inline">SHEETS</span>
+              <FileSpreadsheet size={14} className="text-emerald-200" />
             </button>
 
             {/* Tombol Sinkronkan Hubungan Semua Data */}
             <button
               onClick={() => syncAllData()}
               title="Hubungkan & Sinkronkan Semua Data yang Relevan (Sekolah, Siswa, Nilai, Agama, Rapor, Kepala Sekolah, Wali Kelas)"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black transition-all shadow-xs cursor-pointer border border-amber-300 active:scale-95"
+              aria-label="Sinkronkan Semua Data"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 transition-all shadow-xs cursor-pointer border border-amber-300 active:scale-95"
             >
-              <Zap size={12} className="text-slate-950" />
-              <span className="hidden sm:inline">SINKRON</span>
+              <Zap size={14} className="text-slate-950" />
             </button>
 
-            {/* Tombol Bersihkan Data Semua di Semua Menu */}
+            {/* Tombol Bersihkan Data (1 Mata Pelajaran / Menu / Semua) */}
             <button
               type="button"
-              onClick={openClearDataModal}
-              title="Bersihkan Data Semua di Semua Menu atau Data Menu Aktif"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition-all shadow-xs cursor-pointer border border-rose-400 active:scale-95"
+              onClick={() => openClearDataModal()}
+              title="Bersihkan Data 1 Mata Pelajaran, Menu Aktif, atau Semua Data"
+              aria-label="Bersihkan Data"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-rose-600 hover:bg-rose-500 text-white transition-all shadow-xs cursor-pointer border border-rose-400 active:scale-95"
             >
-              <Trash2 size={12} />
-              <span className="hidden sm:inline">BERSIHKAN SEMUA</span>
+              <Trash2 size={14} />
             </button>
 
             {/* Status Jaringan Online / Offline */}
@@ -310,41 +310,37 @@ export const Header: React.FC = () => {
               title={
                 isOnline
                   ? isOfflineReady
-                    ? 'Laptop terhubung internet (Online) & Cache Offline Siap. Klik untuk Instal / Mode Offline'
-                    : 'Laptop terhubung internet (Online). Klik untuk Instal di Laptop / Unduh Offline'
-                  : 'Laptop tanpa internet (Mode Offline Aktif & Siap Digunakan)'
+                    ? 'Online & Cache Offline Siap. Klik untuk Instal / Mode Offline'
+                    : 'Online. Klik untuk Instal di Laptop / Unduh Offline'
+                  : 'Mode Offline Aktif & Siap Digunakan'
               }
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              aria-label={isOnline ? 'Status Online' : 'Status Offline'}
+              className={`w-7 h-7 inline-flex items-center justify-center rounded-lg border transition-all cursor-pointer relative ${
                 isOnline
                   ? 'bg-emerald-950/90 hover:bg-emerald-900 border-emerald-500/50 text-emerald-300'
                   : 'bg-amber-950/90 hover:bg-amber-900 border-amber-500/60 text-amber-300'
               }`}
             >
               {isOnline ? (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                  <Wifi size={12} className="text-emerald-400" />
-                  <span className="hidden md:inline">
-                    {isOfflineReady ? 'ONLINE • SIAP OFFLINE' : 'ONLINE'}
-                  </span>
-                </>
+                <Wifi size={14} className="text-emerald-400" />
               ) : (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-                  <WifiOff size={12} className="text-amber-400" />
-                  <span>OFFLINE</span>
-                </>
+                <WifiOff size={14} className="text-amber-400" />
               )}
+              <span
+                className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                  isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
+                }`}
+              />
             </button>
 
             {/* Developer badge button */}
             <button
               onClick={() => setShowDevModal(true)}
               title="Profil Pengembang: Selpius Nabyal, S.Pd.Gr."
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-200 text-xs font-medium transition-all shadow-xs cursor-pointer group"
+              aria-label="Profil Pengembang"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-200 transition-all shadow-xs cursor-pointer group"
             >
-              <Award size={13} className="text-amber-400 group-hover:scale-110 transition-transform" />
-              <span className="text-[11px] font-semibold text-white hidden xl:inline">Selpius Nabyal</span>
+              <Award size={14} className="text-amber-400 group-hover:scale-110 transition-transform" />
             </button>
 
             {/* Tombol Instal PC/Laptop & Mode Offline (PWA) */}
@@ -354,30 +350,42 @@ export const Header: React.FC = () => {
             <button
               onClick={() => setShowShareModal(true)}
               title="Bagikan tautan aplikasi ke rekan guru atau instal di laptop lain"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-xs transition-all hover:scale-102 cursor-pointer ring-1 ring-emerald-400/40"
+              aria-label="Bagikan Aplikasi"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition-all cursor-pointer ring-1 ring-emerald-400/40"
             >
-              <Share2 size={12} />
-              <span>BAGIKAN</span>
+              <Share2 size={14} />
             </button>
 
             {/* Tombol Preview Rapor Langsung */}
             <button
+              type="button"
               onClick={() => openReportPreview()}
               title="Buka Pratinjau Rapor Lengkap Siswa (Kaver, Sekolah, Siswa, Nilai & TTD)"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:via-indigo-500 hover:to-blue-500 text-white text-xs font-black shadow-xs transition-all hover:scale-102 cursor-pointer ring-1 ring-purple-400/50"
+              aria-label="Preview Rapor"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:via-indigo-500 hover:to-blue-500 text-white shadow-xs transition-all cursor-pointer ring-1 ring-purple-400/50"
             >
-              <Eye size={12} className="text-amber-300" />
-              <span>PREVIEW</span>
+              <Eye size={14} className="text-amber-300" />
+            </button>
+
+            {/* Tombol Cetak / Print Cepat */}
+            <button
+              type="button"
+              onClick={triggerQuickPrint}
+              title="Cetak Halaman Aktif (Printer / PDF)"
+              aria-label="Cetak Halaman"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition-all cursor-pointer ring-1 ring-emerald-400/50"
+            >
+              <Printer size={14} className="text-amber-200" />
             </button>
 
             {/* Tombol Buku Panduan */}
             <button
               onClick={() => setActiveMenu('buku_panduan')}
               title="Buka Buku Panduan Lengkap Aplikasi"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-xs transition-all hover:scale-102 cursor-pointer ring-1 ring-indigo-400/40"
+              aria-label="Buku Panduan"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition-all cursor-pointer ring-1 ring-indigo-400/40"
             >
-              <BookOpen size={12} className="text-amber-300" />
-              <span className="hidden sm:inline">PANDUAN</span>
+              <BookOpen size={14} className="text-amber-300" />
             </button>
 
             {/* Tombol Cepat Ukuran Huruf UI */}
@@ -388,39 +396,41 @@ export const Header: React.FC = () => {
                 else if (uiFontSize === 'large') setUiFontSize('xlarge');
                 else setUiFontSize('small');
               }}
-              title={`Ukuran Huruf Aplikasi: ${uiFontScalePercent}%. Klik untuk memperbesar/meringkas huruf`}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-colors cursor-pointer"
+              title={`Ukuran Huruf Aplikasi: ${uiFontScalePercent}%. Klik untuk mengubah`}
+              aria-label="Ukuran Huruf Aplikasi"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer"
             >
-              <Type size={12} className="text-emerald-400" />
-              <span className="text-[10px] font-mono">{uiFontScalePercent}%</span>
+              <Type size={14} className="text-emerald-400" />
             </button>
 
             {/* Tombol Cepat Ganti Tema Gelap / Terang */}
             <button
               onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
               title={themeMode === 'dark' ? 'Ganti ke Mode Terang (Light Mode)' : 'Ganti ke Mode Gelap (Dark Mode)'}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 transition-colors cursor-pointer"
+              aria-label="Ganti Tema"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 transition-colors cursor-pointer"
             >
-              {themeMode === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+              {themeMode === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
             </button>
 
             {/* Tombol Pintas Pengaturan Lengkap */}
             <button
               onClick={() => setActiveMenu('pengaturan')}
               title="Buka Menu Pengaturan: Huruf, Kertas, Print, dan Tema"
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+              aria-label="Pengaturan"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 transition-colors cursor-pointer"
             >
-              <Settings size={13} />
+              <Settings size={14} />
             </button>
 
             {/* Tombol Tutup Aplikasi */}
             <button
               onClick={() => setShowCloseModal(true)}
               title="Tutup Aplikasi Rapor"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-xs font-medium transition-colors cursor-pointer"
+              aria-label="Tutup Aplikasi"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-rose-200 transition-colors cursor-pointer"
             >
-              <Power size={12} className="text-rose-400" />
-              <span className="hidden lg:inline">Tutup</span>
+              <Power size={14} className="text-rose-400" />
             </button>
           </div>
         </div>
@@ -559,10 +569,10 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setShowAuthModal(true)}
               title="Buka Form Login Aplikasi Rapor"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-black hover:bg-neutral-900 text-[#00FFFF] border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] rounded-sm text-xs font-extrabold tracking-wide transition-all shadow-sm cursor-pointer active:translate-y-px"
+              aria-label="Login Aplikasi Rapor"
+              className="w-8 h-8 inline-flex items-center justify-center bg-black hover:bg-neutral-900 text-[#00FFFF] border-2 border-t-[#f0f0f0] border-l-[#f0f0f0] border-r-[#7a7a7a] border-b-[#7a7a7a] rounded-sm transition-all shadow-sm cursor-pointer active:translate-y-px"
             >
-              <LogIn size={13} className="text-[#00FFFF]" />
-              <span>LOGIN</span>
+              <LogIn size={14} className="text-[#00FFFF]" />
             </button>
           </div>
         </div>
