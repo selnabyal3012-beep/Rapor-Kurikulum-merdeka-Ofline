@@ -9,6 +9,16 @@
   --report-body-weight: normal;
   --report-font-style: normal;
   --report-text-align: left;
+  --report-text-decoration-line: none;
+  --report-text-decoration-style: solid;
+  --report-text-color: #000000;
+  --report-highlight-bg: transparent;
+  --report-text-transform: none;
+  --report-text-indent: 0px;
+  --report-text-shadow: none;
+  --report-table-shading: #ffffff;
+  --report-table-border-color: #000000;
+  --report-table-border-width: 1px;
   --app-ui-font-scale: 100%;
   --app-ui-font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --print-page-size: 215mm 330mm;
@@ -40,6 +50,7 @@ html.dark {
   font-size: var(--report-font-size, 11pt) !important;
   line-height: var(--report-line-height, 1.35) !important;
   font-style: var(--report-font-style, normal);
+  color: var(--report-text-color, #000000);
 }
 
 .report-typography-scope table,
@@ -55,6 +66,20 @@ html.dark {
 .report-typography-scope div:not(.no-print) {
   font-family: var(--report-font-family) !important;
   line-height: var(--report-line-height, 1.35);
+  color: var(--report-text-color, #000000);
+}
+
+.report-typography-scope table,
+.report-typography-scope th,
+.report-typography-scope td {
+  border-color: var(--report-table-border-color, #000000) !important;
+  border-width: var(--report-table-border-width, 1px) !important;
+}
+
+.report-typography-scope thead tr,
+.report-typography-scope thead th,
+.report-typography-scope .report-shading-row > td {
+  background-color: var(--report-table-shading, #ffffff) !important;
 }
 
 /* Skala ukuran huruf rapor agar benar-benar berubah mengikuti Size (pt) pilihan pengguna hingga 24pt */
@@ -74,9 +99,47 @@ html.dark {
   font-weight: var(--report-body-weight, normal);
 }
 
-.report-typography-scope .report-desc-cell {
+.report-typography-scope .report-desc-cell,
+.report-typography-scope .report-catatan-cell {
   text-align: var(--report-text-align, left);
   font-weight: var(--report-body-weight, normal);
+  text-decoration-line: var(--report-text-decoration-line, none);
+  text-decoration-style: var(--report-text-decoration-style, solid);
+  text-transform: var(--report-text-transform, none);
+  text-shadow: var(--report-text-shadow, none);
+  background-color: var(--report-highlight-bg, transparent);
+  padding-left: calc(0.625rem + var(--report-text-indent, 0px)) !important;
+}
+
+.report-script-sub .report-desc-cell,
+.report-script-sub .report-catatan-cell {
+  font-size: 0.84em !important;
+  vertical-align: sub !important;
+}
+
+.report-script-sup .report-desc-cell,
+.report-script-sup .report-catatan-cell {
+  font-size: 0.84em !important;
+  vertical-align: super !important;
+}
+
+.show-formatting-marks .report-paper-sheet {
+  outline: 1px dashed rgba(37, 99, 235, 0.45);
+  outline-offset: -12px;
+}
+
+.show-formatting-marks .report-desc-cell::after,
+.show-formatting-marks .report-catatan-cell::after {
+  content: " ¶";
+  color: #2563eb;
+  font-weight: 400;
+  font-style: normal;
+  opacity: 0.72;
+}
+
+.format-painter-active .report-paper-sheet,
+.format-painter-active .report-paper-sheet * {
+  cursor: crosshair !important;
 }
 
 .report-typography-scope .text-\[10px\]:not(.no-print) {
@@ -109,6 +172,91 @@ html.dark {
 
 .report-typography-scope .report-text-scale {
   font-size: var(--report-font-size) !important;
+}
+
+/* Editable Worksheet Scope (TP, Input Nilai, Catatan Guru) */
+.word-editable-scope .word-formatted-cell,
+.word-editable-scope input[type="text"],
+.word-editable-scope textarea {
+  font-family: var(--report-font-family) !important;
+  font-size: var(--report-font-size, 11pt);
+  line-height: var(--report-line-height, 1.35);
+  font-weight: var(--report-body-weight, normal);
+  font-style: var(--report-font-style, normal);
+  text-align: var(--report-text-align, left);
+  text-decoration-line: var(--report-text-decoration-line, none);
+  text-decoration-style: var(--report-text-decoration-style, solid);
+  text-transform: var(--report-text-transform, none);
+  text-shadow: var(--report-text-shadow, none);
+  color: var(--report-text-color, #000000);
+  text-indent: var(--report-text-indent, 0px);
+  background-image: linear-gradient(var(--report-highlight-bg, transparent), var(--report-highlight-bg, transparent));
+}
+
+.report-script-sub .word-editable-scope .word-formatted-cell,
+.report-script-sub .word-editable-scope input[type="text"],
+.report-script-sub .word-editable-scope textarea {
+  font-size: 0.85em !important;
+  vertical-align: sub !important;
+}
+
+.report-script-sup .word-editable-scope .word-formatted-cell,
+.report-script-sup .word-editable-scope input[type="text"],
+.report-script-sup .word-editable-scope textarea {
+  font-size: 0.85em !important;
+  vertical-align: super !important;
+}
+
+.show-formatting-marks .word-editable-scope {
+  outline: 1.5px dashed rgba(37, 99, 235, 0.5);
+  outline-offset: -4px;
+}
+
+.show-formatting-marks .word-editable-scope .word-formatted-cell::after {
+  content: " ¶";
+  color: #2563eb;
+  font-weight: 400;
+  font-style: normal;
+  opacity: 0.75;
+}
+
+.format-painter-active .word-editable-scope,
+.format-painter-active .word-editable-scope *,
+.format-painter-active .piagam-printable-area,
+.format-painter-active .piagam-printable-area * {
+  cursor: crosshair !important;
+}
+
+/* Piagam Typography Scope (preserves calligraphy title font while honoring Word ribbon controls) */
+.piagam-typography-scope .piagam-text-node {
+  font-family: var(--report-font-family);
+  line-height: var(--report-line-height, 1.35);
+  font-style: var(--report-font-style, normal);
+  text-decoration-line: var(--report-text-decoration-line, none);
+  text-decoration-style: var(--report-text-decoration-style, solid);
+  text-transform: var(--report-text-transform, none);
+  text-shadow: var(--report-text-shadow, none);
+  text-indent: var(--report-text-indent, 0px);
+  background-image: linear-gradient(var(--report-highlight-bg, transparent), var(--report-highlight-bg, transparent));
+}
+
+.piagam-typography-scope .piagam-body-text {
+  font-weight: var(--report-body-weight, normal);
+  color: var(--report-text-color, #000000);
+  text-align: var(--report-text-align, center);
+}
+
+.show-formatting-marks .piagam-printable-area {
+  outline: 1.5px dashed rgba(37, 99, 235, 0.55);
+  outline-offset: -10px;
+}
+
+.show-formatting-marks .piagam-text-node::after {
+  content: " ¶";
+  color: #2563eb;
+  font-weight: 400;
+  font-style: normal;
+  opacity: 0.72;
 }
 
 @media screen {
@@ -309,11 +457,30 @@ html.dark {
   .report-typography-scope tbody,
   .report-typography-scope tfoot,
   .report-typography-scope tr,
-  .report-typography-scope th,
-  .report-typography-scope td {
+  .report-typography-scope td:not(.report-desc-cell):not(.report-catatan-cell) {
     background-color: #ffffff !important;
     background-image: none !important;
     box-shadow: none !important;
+  }
+
+  .report-typography-scope thead tr,
+  .report-typography-scope thead th,
+  .report-typography-scope .report-shading-row > td {
+    background-color: var(--report-table-shading, #ffffff) !important;
+  }
+
+  .report-typography-scope .report-desc-cell,
+  .report-typography-scope .report-catatan-cell {
+    background-color: var(--report-highlight-bg, #ffffff) !important;
+  }
+
+  .show-formatting-marks .report-paper-sheet {
+    outline: none !important;
+  }
+
+  .show-formatting-marks .report-desc-cell::after,
+  .show-formatting-marks .report-catatan-cell::after {
+    content: none !important;
   }
 
   .report-paper-sheet {

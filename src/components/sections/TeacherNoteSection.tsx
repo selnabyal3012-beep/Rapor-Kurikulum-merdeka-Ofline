@@ -15,11 +15,13 @@ import {
   appendStyledSheet,
   saveStyledWorkbook
 } from '../../utils/excelTableHelper';
-import { useApp } from '../../context/AppContext';
+import { useApp, PAPER_SIZE_MAP } from '../../context/AppContext';
 import { TeacherNote, Student } from '../../types';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 import { matchesStudentRecord } from '../../utils/studentSyncHelper';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import { triggerSafePrint } from '../../utils/printHelper';
 
 const MAX_SHEET_ROWS = 60;
 
@@ -36,11 +38,15 @@ export const TeacherNoteSection: React.FC = () => {
     selectedKelas,
     selectedSemester,
     filteredStudent,
+    selectedStudentFilter,
+    setSelectedStudentFilter,
     saveCatatanWali,
     bulkSaveCatatanWali,
     showSaveNotification,
     setActiveMenu,
-    openClearDataModal
+    openClearDataModal,
+    paperSize,
+    paperOrientation
   } = appContext;
 
   const [showHelp, setShowHelp] = useState(false);
@@ -183,10 +189,58 @@ export const TeacherNoteSection: React.FC = () => {
     e.target.value = '';
   };
 
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () =>
+      displayedSiswa
+        .map((s, idx) => `${idx + 1}. ${s.namaSiswa}: ${notes[s.idSiswa]?.catatanWaliKelas || '-'}`)
+        .join('\n'),
+    sortLabels: {
+      asc: 'Urutan nama siswa A → Z',
+      desc: 'Urutan nama siswa Z → A',
+      default: 'Urutan standar daftar siswa'
+    }
+  });
+
+  const sortedDisplayedSiswa = useMemo(() => {
+    if (wordBar.subjectSortOrder === 'default') return displayedSiswa;
+    return [...displayedSiswa].sort((a, b) => {
+      const cmp = a.namaSiswa.localeCompare(b.namaSiswa, 'id');
+      return wordBar.subjectSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [displayedSiswa, wordBar.subjectSortOrder]);
+
+  const sortedTotalSlots = filteredStudent
+    ? Math.max(sortedDisplayedSiswa.length, 1)
+    : Math.max(MAX_SHEET_ROWS, sortedDisplayedSiswa.length);
+
+  const paperSpec = PAPER_SIZE_MAP[paperSize] || PAPER_SIZE_MAP.F4;
+  const pageSizeCss =
+    paperOrientation === 'portrait'
+      ? `${paperSpec.widthMm}mm ${paperSpec.heightMm}mm`
+      : `${paperSpec.heightMm}mm ${paperSpec.widthMm}mm`;
+
+  const handlePrint = () => {
+    triggerSafePrint({
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
+  };
+
   return (
-    <div className="bg-[#00ffff] min-h-screen p-2 sm:p-3 rounded-xl shadow-inner">
+    <div className="bg-[#00ffff] min-h-screen p-2 sm:p-3 rounded-xl shadow-inner space-y-2 print:bg-white print:p-0">
+      <style>{`
+        @media print {
+          @page {
+            size: ${pageSizeCss};
+            margin: 10mm;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
       {/* TOP TOOLBAR STRIP */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3 sm:gap-5">
           {/* Black Box with Home, Help, Delete */}
           <div className="bg-black border-2 border-red-600 px-2 py-0.5 flex items-center gap-1.5 shadow">
@@ -298,8 +352,30 @@ export const TeacherNoteSection: React.FC = () => {
         ))}
       </datalist>
 
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Catatan"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • ${
+          selectedSemester === 'Genap' || selectedSemester === '2' ? 'Sem 2' : 'Sem 1'
+        }`}
+        students={[
+          { id: 'SEMUA', label: `Semua Siswa (${siswaKelas.length})` },
+          ...siswaKelas.map((s) => ({
+            id: s.idSiswa,
+            label: `${s.namaSiswa} (${s.nisn || '-'})`
+          }))
+        ]}
+        selectedStudentId={selectedStudentFilter || 'SEMUA'}
+        onSelectStudent={(id) => setSelectedStudentFilter(id)}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
       {/* SPREADSHEET TABLE MATCHING SCREENSHOT */}
-      <div className="bg-white border-2 border-black shadow-xl overflow-x-auto max-w-5xl">
+      <div
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`bg-white border-2 border-black shadow-xl overflow-x-auto max-w-5xl print:max-w-none print:shadow-none ${wordBar.stageClasses} word-editable-scope`}
+      >
         <table className="w-full border-collapse text-xs text-black">
           <thead>
             <tr>
@@ -316,8 +392,8 @@ export const TeacherNoteSection: React.FC = () => {
           </thead>
 
           <tbody>
-            {Array.from({ length: totalRowSlots }).map((_, rowIdx) => {
-              const student = displayedSiswa[rowIdx];
+            {Array.from({ length: sortedTotalSlots }).map((_, rowIdx) => {
+              const student = sortedDisplayedSiswa[rowIdx];
               const noteText = student ? notes[student.idSiswa]?.catatanWaliKelas || '' : '';
               const rowNum = filteredStudent ? 1 : rowIdx + 1;
 
@@ -329,10 +405,10 @@ export const TeacherNoteSection: React.FC = () => {
                   <td className="border border-black bg-white text-center font-medium py-1 px-2 h-[27px]">
                     {rowNum}
                   </td>
-                  <td className="border border-black bg-white px-2.5 py-1 font-semibold text-left whitespace-nowrap">
+                  <td className="word-formatted-cell border border-black bg-white px-2.5 py-1 font-semibold text-left whitespace-nowrap">
                     {student ? student.namaSiswa : ''}
                   </td>
-                  <td className="border border-black bg-white p-0">
+                  <td className="word-formatted-cell border border-black bg-white p-0">
                     {student ? (
                       <input
                         type="text"

@@ -45,7 +45,10 @@ import {
   getCapaianFromScore,
   formatStudentCallName,
   resolveLingkupMateriTitles,
-  matchesCanonicalSubject
+  matchesCanonicalSubject,
+  matchesSemester,
+  isAgamaSubjectName,
+  hasLegacyGenericDescription
 } from '../utils/tpDescriptionHelper';
 import {
   syncStudentRelations,
@@ -72,11 +75,19 @@ import {
 import {
   loadDbFromIndexedDb,
   saveDbToIndexedDb,
-  requestPersistentStorage
+  saveSafetyBackupToIndexedDb,
+  loadBestSafetyBackup,
+  getDatabaseRichnessScore,
+  countFilledNilai,
+  requestPersistentStorage,
+  SafetyBackupSummary,
+  LOCAL_SAFETY_BACKUP_KEY
 } from '../utils/offlineStorage';
+import { exportComprehensiveOfflineExcel } from '../utils/offlineDirectExportHelper';
 
 const STORAGE_KEY = 'sdn_balil_rapor_db_2026';
 const CURRENT_USER_KEY = 'sdn_balil_rapor_user';
+const USER_TOUCHED_KEY = 'sdn_balil_user_touched';
 
 export type MenuKey =
   | 'dashboard'
@@ -108,7 +119,6 @@ export type MenuKey =
   | 'cetak_rapor'
   | 'pengaturan'
   | 'backup_restore'
-  | 'google_sheets'
   | 'buku_panduan';
 
 export type DisplayMode = 'pc' | 'hp' | 'full';
@@ -216,8 +226,33 @@ interface AppContextType {
   setPrintTextBold: (bold: boolean) => void;
   printTextItalic: boolean;
   setPrintTextItalic: (italic: boolean) => void;
-  printTextAlign: 'left' | 'justify' | 'center';
-  setPrintTextAlign: (align: 'left' | 'justify' | 'center') => void;
+  printTextAlign: 'left' | 'justify' | 'center' | 'right';
+  setPrintTextAlign: (align: 'left' | 'justify' | 'center' | 'right') => void;
+  printTextUnderline: boolean;
+  setPrintTextUnderline: (underline: boolean) => void;
+  printTextUnderlineStyle: 'solid' | 'double' | 'dotted';
+  setPrintTextUnderlineStyle: (style: 'solid' | 'double' | 'dotted') => void;
+  printTextStrikethrough: boolean;
+  setPrintTextStrikethrough: (strike: boolean) => void;
+  printScriptMode: 'normal' | 'sub' | 'sup';
+  setPrintScriptMode: (mode: 'normal' | 'sub' | 'sup') => void;
+  printTextCase: 'none' | 'sentence' | 'lowercase' | 'uppercase' | 'capitalize';
+  setPrintTextCase: (textCase: 'none' | 'sentence' | 'lowercase' | 'uppercase' | 'capitalize') => void;
+  printTextEffect: 'none' | 'shadow' | 'outline';
+  setPrintTextEffect: (effect: 'none' | 'shadow' | 'outline') => void;
+  printTextColor: string;
+  setPrintTextColor: (color: string) => void;
+  printHighlightColor: string;
+  setPrintHighlightColor: (color: string) => void;
+  printTextIndentPx: number;
+  setPrintTextIndentPx: (px: number) => void;
+  printListMode: 'none' | 'bullets' | 'numbered' | 'multilevel';
+  setPrintListMode: (mode: 'none' | 'bullets' | 'numbered' | 'multilevel') => void;
+  printTableShading: string;
+  setPrintTableShading: (color: string) => void;
+  printBorderPreset: 'solid' | 'thick' | 'subtle' | 'none';
+  setPrintBorderPreset: (preset: 'solid' | 'thick' | 'subtle' | 'none') => void;
+  resetWordFormatting: () => void;
   printLogoScale: number;
   setPrintLogoScale: (scale: number) => void;
   coverLogoDimensions: {
@@ -250,9 +285,10 @@ interface AppContextType {
   setSelectedTpMapel: (mapel: string) => void;
   // Link / Sync TP Descriptions to all report cards
   syncAllScoresWithTPDescriptions: (forcedSemester?: SemesterType | 'ALL') => number;
-  // Global Save & Full System Sync
+  // Global Save & Full System Sync (100% Offline)
   saveAllData: () => void;
   syncAllData: () => void;
+  syncAndExportOfflineDirect: () => void;
   globalSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedTime?: string;
   triggerGlobalSave: (action?: () => void | Promise<void>) => Promise<void>;
@@ -266,6 +302,10 @@ interface AppContextType {
   canUndo: boolean;
   canRedo: boolean;
   refreshData: () => void;
+  // Auto-Backup Perlindungan Data Siswa & Nilai
+  safetyBackupInfo: SafetyBackupSummary | null;
+  restoreLatestSafetyBackup: () => Promise<{ success: boolean; message: string }>;
+  createManualSafetyBackup: () => Promise<boolean>;
   // Pengaturan Tampilan Tombol Aksi di Semua Menu Data
   actionToolbarMode: ActionToolbarMode;
   setActionToolbarMode: (mode: ActionToolbarMode) => void;
@@ -390,7 +430,180 @@ export const UI_FONT_FAMILY_MAP: Record<UiFontFamily, { name: string; css: strin
   'system': { name: 'System Default UI', css: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', description: 'Font bawaan sistem operasi PC/Laptop' },
 };
 
+function reconcileLoadedDatabase(rawState: DatabaseState): DatabaseState {
+  const synced = syncAllStudents(rawState);
+  const rawSettings = synced.kkmSettings || DEFAULT_KKM_SETTINGS;
+  const rawCukup = rawSettings.kktpRanges?.find((r) => r.id === 'cukup');
+  const hasStaleCukupRange = Boolean(rawCukup && rawCukup.max >= 73);
+  const kkmSettings: KkmGlobalSettings = {
+    ...DEFAULT_KKM_SETTINGS,
+    ...rawSettings,
+    useKkmFormula:
+      rawSettings.useKkmFormula === false && !hasStaleCukupRange
+        ? false
+        : true,
+    bobot: {
+      ...DEFAULT_KKM_SETTINGS.bobot,
+      ...(rawSettings.bobot || {})
+    },
+    bobotPerMapel: rawSettings.bobotPerMapel || {},
+    seniPilihanAktif: {
+      seniMusik: rawSettings.seniPilihanAktif?.seniMusik ?? DEFAULT_KKM_SETTINGS.seniPilihanAktif.seniMusik,
+      seniRupa: rawSettings.seniPilihanAktif?.seniRupa ?? DEFAULT_KKM_SETTINGS.seniPilihanAktif.seniRupa,
+      seniTeater: rawSettings.seniPilihanAktif?.seniTeater ?? DEFAULT_KKM_SETTINGS.seniPilihanAktif.seniTeater,
+      seniTari: rawSettings.seniPilihanAktif?.seniTari ?? DEFAULT_KKM_SETTINGS.seniPilihanAktif.seniTari
+    }
+  };
+
+  let changed = false;
+  const nextNilai = (synced.nilaiAkademik || []).map((existing) => {
+    if (existing.isManualDescription) return existing;
+
+    const matchedStudent = synced.siswa.find((s) => matchesStudentRecord(existing, s));
+    const mapelObj = synced.mataPelajaran.find((m) =>
+      matchesCanonicalSubject(existing.mataPelajaran, m.mataPelajaran)
+    );
+    const subjectKkm = mapelObj?.kkm ?? existing.kkm ?? 75;
+    const studentAgama = matchedStudent?.agama;
+    const studentName = matchedStudent?.namaSiswa || existing.namaSiswa;
+    const callName = formatStudentCallName(studentName, matchedStudent?.bukuInduk?.namaPanggilan);
+    const lmTitles = resolveLingkupMateriTitles(
+      synced.lingkupMateriTitles,
+      existing.kelas,
+      existing.mataPelajaran,
+      studentAgama
+    );
+
+    if (hasKurikulumMerdekaInputs(existing)) {
+      const matchedTps = getMatchedTpsForSubjectAndStudent(
+        existing.mataPelajaran,
+        existing.kelas,
+        synced.tujuanPembelajaran,
+        studentAgama
+      );
+      const km = calculateKurikulumMerdekaScores(
+        existing,
+        matchedTps,
+        existing.mataPelajaran,
+        lmTitles,
+        kkmSettings,
+        callName,
+        subjectKkm
+      );
+      const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
+      const fallbackTp =
+        finalNa > 0 && !km.deskripsiTercapai
+          ? generateReportDescriptionFromTP(
+              existing.mataPelajaran,
+              existing.kelas,
+              finalNa,
+              synced.tujuanPembelajaran,
+              studentName,
+              studentAgama,
+              kkmSettings,
+              matchedStudent?.bukuInduk?.namaPanggilan,
+              subjectKkm
+            )
+          : null;
+      const tertinggi = km.deskripsiTercapai || fallbackTp?.deskripsiTercapai || '';
+      const terendah = km.deskripsiPerluPeningkatan || fallbackTp?.deskripsiPerluPeningkatan || '';
+      const rapor =
+        km.deskripsiRapor ||
+        [tertinggi, terendah].filter(Boolean).join(' ').trim() ||
+        fallbackTp?.deskripsiRapor ||
+        '';
+      const nextPredikat = getPredikatFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings);
+      const nextCapaian = getCapaianFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings);
+
+      if (
+        existing.kkm !== subjectKkm ||
+        existing.nilaiAkhir !== finalNa ||
+        existing.predikat !== nextPredikat ||
+        existing.capaianKompetensi !== nextCapaian ||
+        existing.deskripsiTercapai !== tertinggi ||
+        existing.deskripsiPerluPeningkatan !== terendah ||
+        existing.deskripsiRapor !== rapor
+      ) {
+        changed = true;
+        return {
+          ...existing,
+          idSiswa: matchedStudent?.idSiswa || existing.idSiswa,
+          nisn: matchedStudent?.nisn || existing.nisn,
+          namaSiswa: studentName,
+          kkm: subjectKkm,
+          naSumatifTp: km.naSumatifTp,
+          naSumatifLm: km.naSumatifLm,
+          naSumatifSas: km.naSumatifSas,
+          jumlahNilai: km.jumlahNilai,
+          nilaiAkhir: finalNa,
+          predikat: nextPredikat,
+          capaianKompetensi: nextCapaian,
+          deskripsiTercapai: tertinggi,
+          deskripsiPerluPeningkatan: terendah,
+          deskripsiRapor: rapor
+        };
+      }
+      return existing;
+    }
+
+    const summary = calculateScoreSummaryFromFreeInputs(existing, SCORE_INPUT_FIELDS);
+    const effectiveNA = summary.filledCount > 0 ? summary.nilaiAkhir : existing.nilaiAkhir;
+    if (effectiveNA <= 0) return existing;
+
+    const nextPredikat = getPredikatFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings);
+    const nextCapaian = getCapaianFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings);
+    const needsDescRefresh =
+      !existing.deskripsiRapor?.trim() ||
+      hasLegacyGenericDescription(existing) ||
+      (nextPredikat !== 'Cukup' &&
+        (existing.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+          (existing.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+      existing.predikat !== nextPredikat ||
+      existing.kkm !== subjectKkm;
+
+    if (!needsDescRefresh) return existing;
+
+    const tpResult = generateReportDescriptionFromTP(
+      existing.mataPelajaran,
+      existing.kelas,
+      effectiveNA,
+      synced.tujuanPembelajaran,
+      studentName,
+      studentAgama,
+      kkmSettings,
+      matchedStudent?.bukuInduk?.namaPanggilan,
+      subjectKkm
+    );
+    changed = true;
+    return {
+      ...existing,
+      idSiswa: matchedStudent?.idSiswa || existing.idSiswa,
+      nisn: matchedStudent?.nisn || existing.nisn,
+      namaSiswa: studentName,
+      kkm: subjectKkm,
+      jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (existing.jumlahNilai ?? 0),
+      nilaiAkhir: effectiveNA,
+      predikat: nextPredikat,
+      capaianKompetensi: nextCapaian,
+      deskripsiTercapai: tpResult.deskripsiTercapai,
+      deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan,
+      deskripsiRapor: tpResult.deskripsiRapor
+    };
+  });
+
+  if (!changed && synced.kkmSettings === kkmSettings) {
+    return synced;
+  }
+  return {
+    ...synced,
+    kkmSettings,
+    nilaiAkademik: nextNilai
+  };
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const hadLocalStorageOnInitRef = React.useRef<boolean>(false);
+
   const [db, setDb] = useState<DatabaseState>(() => {
     try {
       const win = window as Window & {
@@ -402,18 +615,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? String(win.__EMBEDDED_RAPOR_META__.exportedAt)
         : '';
 
-      if (embedded && embeddedTag) {
-        const appliedTag = localStorage.getItem('sdn_balil_embedded_applied');
-        if (appliedTag !== embeddedTag) {
-          const syncedEmbedded = syncAllStudents(embedded);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(syncedEmbedded));
-          localStorage.setItem('sdn_balil_embedded_applied', embeddedTag);
-          return syncedEmbedded;
-        }
-      }
-
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
+        hadLocalStorageOnInitRef.current = true;
         const parsed = JSON.parse(saved);
         // Ensure classes include SMP, SMA, SMK only when existing DB already has non-empty legacy class list
         if (parsed.kelas && parsed.kelas.length > 0 && parsed.kelas.length < INITIAL_DATABASE.kelas.length) {
@@ -430,6 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           parsed.kkmSettings = {
             ...DEFAULT_KKM_SETTINGS,
             ...parsed.kkmSettings,
+            useKkmFormula: parsed.kkmSettings.useKkmFormula ?? true,
             bobot: {
               ...DEFAULT_KKM_SETTINGS.bobot,
               ...(parsed.kkmSettings.bobot || {})
@@ -456,16 +661,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : u
             );
         }
-        return syncAllStudents(parsed);
+        return reconcileLoadedDatabase(parsed);
       }
 
+      // Fallback ke cadangan sekunder localStorage jika primary key sempat terhapus
+      const safetyLocalRaw = localStorage.getItem(LOCAL_SAFETY_BACKUP_KEY);
+      if (safetyLocalRaw) {
+        try {
+          const safetyEntry = JSON.parse(safetyLocalRaw);
+          if (safetyEntry?.data?.sekolah && Array.isArray(safetyEntry.data.siswa)) {
+            hadLocalStorageOnInitRef.current = true;
+            return reconcileLoadedDatabase(safetyEntry.data);
+          }
+        } catch {
+          // ignore malformed secondary backup
+        }
+      }
+
+      // Hanya muat __EMBEDDED_RAPOR_DB__ bila belum ada data user di localStorage
       if (embedded) {
-        return syncAllStudents(embedded);
+        const syncedEmbedded = reconcileLoadedDatabase(embedded);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(syncedEmbedded));
+          if (embeddedTag) {
+            localStorage.setItem('sdn_balil_embedded_applied', embeddedTag);
+          }
+        } catch {
+          // ignore localStorage write errors
+        }
+        return syncedEmbedded;
       }
     } catch (e) {
       console.error('Failed to load database from localStorage', e);
     }
-    return syncAllStudents(INITIAL_DATABASE);
+    return reconcileLoadedDatabase(INITIAL_DATABASE);
   });
 
   const [activeMenu, setActiveMenuState] = useState<MenuKey>('dashboard');
@@ -629,12 +858,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [printTextAlign, setPrintTextAlignState] = useState<'left' | 'justify' | 'center'>(() => {
+  const [printTextAlign, setPrintTextAlignState] = useState<'left' | 'justify' | 'center' | 'right'>(() => {
     try {
       const saved = localStorage.getItem('sdn_balil_print_text_align');
-      if (saved === 'justify' || saved === 'center' || saved === 'left') return saved;
+      if (saved === 'justify' || saved === 'center' || saved === 'left' || saved === 'right') return saved;
     } catch {}
     return 'left';
+  });
+
+  const [printTextUnderline, setPrintTextUnderlineState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sdn_balil_print_text_underline') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [printTextUnderlineStyle, setPrintTextUnderlineStyleState] = useState<'solid' | 'double' | 'dotted'>(() => {
+    try {
+      const saved = localStorage.getItem('sdn_balil_print_text_underline_style');
+      if (saved === 'double' || saved === 'dotted' || saved === 'solid') return saved;
+    } catch {}
+    return 'solid';
+  });
+
+  const [printTextStrikethrough, setPrintTextStrikethroughState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sdn_balil_print_text_strike') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [printScriptMode, setPrintScriptModeState] = useState<'normal' | 'sub' | 'sup'>(() => {
+    try {
+      const saved = localStorage.getItem('sdn_balil_print_script_mode');
+      if (saved === 'sub' || saved === 'sup' || saved === 'normal') return saved;
+    } catch {}
+    return 'normal';
+  });
+
+  const [printTextCase, setPrintTextCaseState] = useState<'none' | 'sentence' | 'lowercase' | 'uppercase' | 'capitalize'>(() => {
+    try {
+      const saved = localStorage.getItem('sdn_balil_print_text_case');
+      if (saved === 'sentence' || saved === 'lowercase' || saved === 'uppercase' || saved === 'capitalize' || saved === 'none') {
+        return saved;
+      }
+    } catch {}
+    return 'none';
+  });
+
+  const [printTextEffect, setPrintTextEffectState] = useState<'none' | 'shadow' | 'outline'>(() => {
+    try {
+      const saved = localStorage.getItem('sdn_balil_print_text_effect');
+      if (saved === 'shadow' || saved === 'outline' || saved === 'none') return saved;
+    } catch {}
+    return 'none';
+  });
+
+  const [printTextColor, setPrintTextColorState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('sdn_balil_print_text_color') || '#000000';
+    } catch {
+      return '#000000';
+    }
+  });
+
+  const [printHighlightColor, setPrintHighlightColorState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('sdn_balil_print_highlight_color') || 'transparent';
+    } catch {
+      return 'transparent';
+    }
+  });
+
+  const [printTextIndentPx, setPrintTextIndentPxState] = useState<number>(() => {
+    try {
+      const parsed = parseInt(localStorage.getItem('sdn_balil_print_indent_px') || '0', 10);
+      if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 40) return parsed;
+    } catch {}
+    return 0;
+  });
+
+  const [printListMode, setPrintListModeState] = useState<'none' | 'bullets' | 'numbered' | 'multilevel'>(() => {
+    try {
+      localStorage.removeItem('sdn_balil_print_list_mode');
+    } catch {}
+    return 'none';
+  });
+
+  const [printTableShading, setPrintTableShadingState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('sdn_balil_print_table_shading') || '#ffffff';
+    } catch {
+      return '#ffffff';
+    }
+  });
+
+  const [printBorderPreset, setPrintBorderPresetState] = useState<'solid' | 'thick' | 'subtle' | 'none'>(() => {
+    try {
+      const saved = localStorage.getItem('sdn_balil_print_border_preset');
+      if (saved === 'thick' || saved === 'subtle' || saved === 'none' || saved === 'solid') return saved;
+    } catch {}
+    return 'solid';
   });
 
   const [printLogoScale, setPrintLogoScaleState] = useState<number>(() => {
@@ -720,12 +1046,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.style.setProperty('--report-font-style', italic ? 'italic' : 'normal');
   };
 
-  const setPrintTextAlign = (align: 'left' | 'justify' | 'center') => {
+  const setPrintTextAlign = (align: 'left' | 'justify' | 'center' | 'right') => {
     setPrintTextAlignState(align);
     try {
       localStorage.setItem('sdn_balil_print_text_align', align);
     } catch {}
     document.documentElement.style.setProperty('--report-text-align', align);
+  };
+
+  const setPrintTextUnderline = (underline: boolean) => {
+    setPrintTextUnderlineState(underline);
+    try {
+      localStorage.setItem('sdn_balil_print_text_underline', String(underline));
+    } catch {}
+  };
+
+  const setPrintTextUnderlineStyle = (style: 'solid' | 'double' | 'dotted') => {
+    setPrintTextUnderlineStyleState(style);
+    try {
+      localStorage.setItem('sdn_balil_print_text_underline_style', style);
+    } catch {}
+  };
+
+  const setPrintTextStrikethrough = (strike: boolean) => {
+    setPrintTextStrikethroughState(strike);
+    try {
+      localStorage.setItem('sdn_balil_print_text_strike', String(strike));
+    } catch {}
+  };
+
+  const setPrintScriptMode = (mode: 'normal' | 'sub' | 'sup') => {
+    setPrintScriptModeState(mode);
+    try {
+      localStorage.setItem('sdn_balil_print_script_mode', mode);
+    } catch {}
+  };
+
+  const setPrintTextCase = (textCase: 'none' | 'sentence' | 'lowercase' | 'uppercase' | 'capitalize') => {
+    setPrintTextCaseState(textCase);
+    try {
+      localStorage.setItem('sdn_balil_print_text_case', textCase);
+    } catch {}
+  };
+
+  const setPrintTextEffect = (effect: 'none' | 'shadow' | 'outline') => {
+    setPrintTextEffectState(effect);
+    try {
+      localStorage.setItem('sdn_balil_print_text_effect', effect);
+    } catch {}
+  };
+
+  const setPrintTextColor = (color: string) => {
+    setPrintTextColorState(color);
+    try {
+      localStorage.setItem('sdn_balil_print_text_color', color);
+    } catch {}
+  };
+
+  const setPrintHighlightColor = (color: string) => {
+    setPrintHighlightColorState(color);
+    try {
+      localStorage.setItem('sdn_balil_print_highlight_color', color);
+    } catch {}
+  };
+
+  const setPrintTextIndentPx = (px: number) => {
+    const clamped = Math.max(0, Math.min(40, Math.round(px)));
+    setPrintTextIndentPxState(clamped);
+    try {
+      localStorage.setItem('sdn_balil_print_indent_px', String(clamped));
+    } catch {}
+  };
+
+  const setPrintListMode = (mode: 'none' | 'bullets' | 'numbered' | 'multilevel') => {
+    setPrintListModeState(mode);
+    try {
+      localStorage.setItem('sdn_balil_print_list_mode', mode);
+    } catch {}
+  };
+
+  const setPrintTableShading = (color: string) => {
+    setPrintTableShadingState(color);
+    try {
+      localStorage.setItem('sdn_balil_print_table_shading', color);
+    } catch {}
+  };
+
+  const setPrintBorderPreset = (preset: 'solid' | 'thick' | 'subtle' | 'none') => {
+    setPrintBorderPresetState(preset);
+    try {
+      localStorage.setItem('sdn_balil_print_border_preset', preset);
+    } catch {}
+    setPrintTableBorder(preset === 'subtle' ? 'subtle' : 'solid');
+  };
+
+  const resetWordFormatting = () => {
+    setPrintFontFamily('Times New Roman');
+    setPrintFontSize('11pt');
+    setPrintLineHeight('1.35');
+    setPrintTextBold(false);
+    setPrintTextItalic(false);
+    setPrintTextAlign('left');
+    setPrintTextUnderline(false);
+    setPrintTextUnderlineStyle('solid');
+    setPrintTextStrikethrough(false);
+    setPrintScriptMode('normal');
+    setPrintTextCase('none');
+    setPrintTextEffect('none');
+    setPrintTextColor('#000000');
+    setPrintHighlightColor('transparent');
+    setPrintTextIndentPx(0);
+    setPrintListMode('none');
+    setPrintTableShading('#ffffff');
+    setPrintBorderPreset('solid');
   };
 
   const setPrintLogoScale = (scale: number) => {
@@ -773,7 +1206,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.style.setProperty('--report-font-style', printTextItalic ? 'italic' : 'normal');
     document.documentElement.style.setProperty('--report-text-align', printTextAlign);
     document.documentElement.style.setProperty('--report-logo-scale', String(printLogoScale / 100));
-  }, [printFontFamily, printFontSize, printLineHeight, printTextBold, printTextItalic, printTextAlign, printLogoScale]);
+
+    const decoParts: string[] = [];
+    if (printTextUnderline) decoParts.push('underline');
+    if (printTextStrikethrough) decoParts.push('line-through');
+    document.documentElement.style.setProperty(
+      '--report-text-decoration-line',
+      decoParts.length > 0 ? decoParts.join(' ') : 'none'
+    );
+    document.documentElement.style.setProperty('--report-text-decoration-style', printTextUnderlineStyle);
+    document.documentElement.style.setProperty('--report-text-color', printTextColor || '#000000');
+    document.documentElement.style.setProperty('--report-highlight-bg', printHighlightColor || 'transparent');
+    document.documentElement.style.setProperty(
+      '--report-text-transform',
+      printTextCase === 'sentence' ? 'none' : printTextCase
+    );
+    document.documentElement.style.setProperty('--report-text-indent', `${printTextIndentPx}px`);
+    document.documentElement.style.setProperty(
+      '--report-text-shadow',
+      printTextEffect === 'shadow'
+        ? '0.6px 0.8px 1.2px rgba(15, 23, 42, 0.28)'
+        : printTextEffect === 'outline'
+        ? '0 0 0.6px rgba(15, 23, 42, 0.55)'
+        : 'none'
+    );
+    document.documentElement.style.setProperty('--report-table-shading', printTableShading || '#ffffff');
+    document.documentElement.style.setProperty(
+      '--report-table-border-color',
+      printBorderPreset === 'subtle'
+        ? '#64748b'
+        : printBorderPreset === 'none'
+        ? 'transparent'
+        : '#000000'
+    );
+    document.documentElement.style.setProperty(
+      '--report-table-border-width',
+      printBorderPreset === 'thick'
+        ? '1.5px'
+        : printBorderPreset === 'none'
+        ? '0px'
+        : '1px'
+    );
+  }, [
+    printFontFamily,
+    printFontSize,
+    printLineHeight,
+    printTextBold,
+    printTextItalic,
+    printTextAlign,
+    printLogoScale,
+    printTextUnderline,
+    printTextUnderlineStyle,
+    printTextStrikethrough,
+    printTextColor,
+    printHighlightColor,
+    printTextCase,
+    printTextIndentPx,
+    printTextEffect,
+    printTableShading,
+    printBorderPreset
+  ]);
 
   // Mode Tampilan Tombol Aksi (Penuh, Ramping, Sembunyi) - Default Ramping (Compact)
   const [actionToolbarMode, setActionToolbarModeState] = useState<ActionToolbarMode>(() => {
@@ -1210,31 +1702,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [lastCloudSyncTime, setLastCloudSyncTime] = useState<string | undefined>(undefined);
 
-  // Test Firestore connection on boot
+  // Test Firestore connection only if online and not in offline-only mode or standalone file:// mode
   useEffect(() => {
-    void testFirestoreConnection().catch(() => {});
+    const isStandalone = typeof window !== 'undefined' && window.location.protocol === 'file:';
+    if (isStandalone) return;
 
-    const unsubscribe = auth.onAuthStateChanged((user) => {
-      setFirebaseUser(user);
-      if (user) {
-        // Also associate current user if not already set
-        setCurrentUser((curr) => {
-          if (!curr) {
-            return {
-              username: user.email?.split('@')[0] || 'User',
-              password: '',
-              namaLengkap: user.displayName || user.email || 'Guru Balil',
-              role: 'Wali Kelas',
-              nip: '-',
-              createdAt: new Date().toISOString().slice(0, 10)
-            };
-          }
-          return curr;
-        });
+    const isOfflineOnly = (() => {
+      try {
+        return window.localStorage.getItem('sdn_balil_offline_only_mode') !== 'false';
+      } catch {
+        return true;
       }
-    });
+    })();
 
-    return () => unsubscribe();
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!isOfflineOnly && isOnline) {
+      void testFirestoreConnection().catch(() => {});
+    }
+
+    if (isOfflineOnly && !isOnline) {
+      return;
+    }
+
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = auth.onAuthStateChanged((user) => {
+        setFirebaseUser(user);
+        if (user) {
+          setCurrentUser((curr) => {
+            if (!curr) {
+              return {
+                username: user.email?.split('@')[0] || 'User',
+                password: '',
+                namaLengkap: user.displayName || user.email || 'Guru Balil',
+                role: 'Wali Kelas',
+                nip: '-',
+                createdAt: new Date().toISOString().slice(0, 10)
+              };
+            }
+            return curr;
+          });
+        }
+      });
+    } catch {
+      // Ignore auth listener errors when offline
+    }
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const loginWithGoogle = async () => {
@@ -1315,7 +1831,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await ensureFirestoreNetwork();
       const res = await loadStateFromFirestore();
       if (res.success && res.data) {
-        setDb(syncAllStudents(res.data));
+        void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_muat_cloud').then((summary) => {
+          if (summary) setSafetyBackupInfo(summary);
+        });
+        setUndoStack((u) => [...u.slice(-25), dbRef.current]);
+        setRedoStack([]);
+        try {
+          localStorage.setItem(USER_TOUCHED_KEY, '1');
+        } catch {}
+        setDb(reconcileLoadedDatabase(res.data));
         setCloudSyncStatus('synced');
         showSaveNotification(res.message);
       } else {
@@ -1456,7 +1980,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [undoStack, setUndoStack] = useState<DatabaseState[]>([]);
   const [redoStack, setRedoStack] = useState<DatabaseState[]>([]);
 
+  const dbRef = React.useRef<DatabaseState>(db);
+  dbRef.current = db;
+  const hasHydratedIdbRef = React.useRef<boolean>(false);
+  const autoBackupTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [safetyBackupInfo, setSafetyBackupInfo] = useState<SafetyBackupSummary | null>(null);
+
+  const markUserTouched = () => {
+    try {
+      localStorage.setItem(USER_TOUCHED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const mutateDb = (updater: (prev: DatabaseState) => DatabaseState) => {
+    markUserTouched();
     setDb((prev) => {
       const next = updater(prev);
       setUndoStack((u) => [...u.slice(-25), prev]);
@@ -1493,13 +2032,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        setDb(JSON.parse(saved));
+        setDb(reconcileLoadedDatabase(JSON.parse(saved)));
         showSaveNotification('Data berhasil disegarkan (Refresh)!');
         return;
       }
       void loadDbFromIndexedDb().then((idbData) => {
         if (idbData) {
-          setDb(idbData);
+          setDb(reconcileLoadedDatabase(idbData));
         }
       });
       showSaveNotification('Data berhasil disegarkan (Refresh)!');
@@ -1508,34 +2047,213 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Request durable browser storage & restore IndexedDB mirror if localStorage was cleared
+  const createManualSafetyBackup = async (): Promise<boolean> => {
+    const summary = await saveSafetyBackupToIndexedDb(dbRef.current, 'manual');
+    if (summary) {
+      setSafetyBackupInfo(summary);
+      return true;
+    }
+    return false;
+  };
+
+  const restoreLatestSafetyBackup = async (): Promise<{ success: boolean; message: string }> => {
+    const best = await loadBestSafetyBackup();
+    if (!best || !best.data) {
+      return {
+        success: false,
+        message: 'Belum ditemukan cadangan otomatis data siswa & nilai di penyimpanan lokal.'
+      };
+    }
+    markUserTouched();
+    const restored = reconcileLoadedDatabase(best.data);
+    setUndoStack((u) => [...u.slice(-25), dbRef.current]);
+    setRedoStack([]);
+    setDb(restored);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(restored));
+    } catch {
+      // ignore quota error
+    }
+    await saveDbToIndexedDb(restored);
+    const msg = `Berhasil memulihkan ${restored.siswa.length} data siswa & ${countFilledNilai(restored)} nilai terisi dari Auto-Backup (${best.savedAt})!`;
+    showSaveNotification(msg);
+    return { success: true, message: msg };
+  };
+
+  // Request durable browser storage & safely hydrate from IndexedDB/Auto-Backup BEFORE allowing IDB writes
   useEffect(() => {
+    let active = true;
     void requestPersistentStorage();
 
-    try {
-      const win = window as Window & { __EMBEDDED_RAPOR_DB__?: DatabaseState };
-      const hasLocal = Boolean(localStorage.getItem(STORAGE_KEY));
-      if (!hasLocal && !win.__EMBEDDED_RAPOR_DB__) {
-        void loadDbFromIndexedDb().then((idbData) => {
-          if (idbData && idbData.sekolah && Array.isArray(idbData.siswa)) {
-            setDb(syncAllStudents(idbData));
+    const hydrateFromStorage = async () => {
+      try {
+        const [idbData, bestBackup] = await Promise.all([
+          loadDbFromIndexedDb(),
+          loadBestSafetyBackup()
+        ]);
+        if (!active) return;
+
+        if (bestBackup) {
+          setSafetyBackupInfo({
+            id: bestBackup.id,
+            savedAt: bestBackup.savedAt,
+            timestampMs: bestBackup.timestampMs,
+            reason: bestBackup.reason,
+            siswaCount: bestBackup.siswaCount,
+            nilaiCount: bestBackup.nilaiCount,
+            filledNilaiCount: bestBackup.filledNilaiCount
+          });
+        }
+
+        const win = window as Window & { __EMBEDDED_RAPOR_DB__?: DatabaseState };
+        const hasLocalOnInit = hadLocalStorageOnInitRef.current;
+        let wasUserTouched = false;
+        try {
+          wasUserTouched = localStorage.getItem(USER_TOUCHED_KEY) === '1';
+        } catch {
+          wasUserTouched = false;
+        }
+
+        const idbValid = Boolean(idbData && idbData.sekolah && Array.isArray(idbData.siswa));
+        const backupValid = Boolean(
+          bestBackup?.data?.sekolah && Array.isArray(bestBackup.data.siswa)
+        );
+
+        let richerCandidate: DatabaseState | null = null;
+        if (idbValid && backupValid && idbData && bestBackup) {
+          richerCandidate =
+            getDatabaseRichnessScore(bestBackup.data) > getDatabaseRichnessScore(idbData)
+              ? bestBackup.data
+              : idbData;
+        } else if (idbValid && idbData) {
+          richerCandidate = idbData;
+        } else if (backupValid && bestBackup) {
+          richerCandidate = bestBackup.data;
+        }
+
+        if (richerCandidate) {
+          const candidateScore = getDatabaseRichnessScore(richerCandidate);
+          const currentScore = getDatabaseRichnessScore(dbRef.current);
+
+          const isEmptyCurrent =
+            dbRef.current.siswa.length === 0 && dbRef.current.nilaiAkademik.length === 0;
+          const looksLikeUntouchedDefault =
+            !wasUserTouched && currentScore <= getDatabaseRichnessScore(INITIAL_DATABASE) + 5;
+
+          if (!hasLocalOnInit && !win.__EMBEDDED_RAPOR_DB__ && candidateScore > 0) {
+            const reconciled = reconcileLoadedDatabase(richerCandidate);
+            setDb(reconciled);
+            markUserTouched();
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
+            } catch {}
+            showSaveNotification(
+              `Data siswa (${reconciled.siswa.length}) & nilai dipulihkan otomatis dari penyimpanan IndexedDB.`
+            );
+          } else if (
+            (isEmptyCurrent || looksLikeUntouchedDefault) &&
+            candidateScore > currentScore + 25
+          ) {
+            const reconciled = reconcileLoadedDatabase(richerCandidate);
+            setDb(reconciled);
+            markUserTouched();
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
+            } catch {}
+            showSaveNotification(
+              `Data siswa (${reconciled.siswa.length}) & nilai dipulihkan otomatis agar tidak tertimpa data awal.`
+            );
           }
-        });
+        }
+      } catch {
+        // ignore hydration errors
+      } finally {
+        if (active) {
+          hasHydratedIdbRef.current = true;
+          void saveDbToIndexedDb(dbRef.current);
+          if (dbRef.current.siswa.length > 0 || dbRef.current.nilaiAkademik.length > 0) {
+            void saveSafetyBackupToIndexedDb(dbRef.current, 'auto').then((summary) => {
+              if (summary && active) {
+                setSafetyBackupInfo((prev) => prev || summary);
+              }
+            });
+          }
+        }
       }
-    } catch {
-      // ignore localStorage read errors
-    }
+    };
+
+    void hydrateFromStorage();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync to localStorage & IndexedDB mirror (handles >5MB logos & offline resilience)
+  // Sync to localStorage & IndexedDB mirror + rolling auto-backup (only after IDB hydration finishes)
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     } catch (e) {
       console.warn('localStorage quota note (using IndexedDB backup):', e);
     }
+
+    if (!hasHydratedIdbRef.current) {
+      return;
+    }
+
     void saveDbToIndexedDb(db);
+
+    if (db.siswa.length > 0 || db.nilaiAkademik.length > 0) {
+      if (autoBackupTimerRef.current) {
+        clearTimeout(autoBackupTimerRef.current);
+      }
+      autoBackupTimerRef.current = setTimeout(() => {
+        void saveSafetyBackupToIndexedDb(dbRef.current, 'auto').then((summary) => {
+          if (summary) setSafetyBackupInfo(summary);
+        });
+      }, 1500);
+    }
   }, [db]);
+
+  // Flush latest edits immediately when closing/reloading/switching away from the tab
+  useEffect(() => {
+    const flushNow = () => {
+      const latest = dbRef.current;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latest));
+        if ((latest.siswa?.length || 0) > 0 || (latest.nilaiAkademik?.length || 0) > 0) {
+          localStorage.setItem(
+            LOCAL_SAFETY_BACKUP_KEY,
+            JSON.stringify({
+              id: `snap_flush_${Date.now()}`,
+              savedAt: new Date().toLocaleString('id-ID'),
+              timestampMs: Date.now(),
+              reason: 'flush',
+              siswaCount: latest.siswa.length,
+              nilaiCount: latest.nilaiAkademik.length,
+              filledNilaiCount: countFilledNilai(latest),
+              data: latest
+            })
+          );
+        }
+      } catch {
+        // ignore quota errors during unload
+      }
+      if (hasHydratedIdbRef.current) {
+        void saveDbToIndexedDb(latest);
+      }
+    };
+
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      if (autoBackupTimerRef.current) {
+        clearTimeout(autoBackupTimerRef.current);
+      }
+    };
+  }, []);
 
   const filteredStudent = useMemo(() => {
     if (selectedStudentFilter === 'SEMUA') return null;
@@ -1782,7 +2500,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         updatedMapels = [...prev.mataPelajaran, cleanMapel];
       }
-      return syncAllStudents({ ...prev, mataPelajaran: updatedMapels });
+      const draftPrev = syncAllStudents({ ...prev, mataPelajaran: updatedMapels });
+      const { nextNilai } = recomputeScoresForTPChanges(
+        draftPrev,
+        { mataPelajaran: cleanMapel.mataPelajaran },
+        'ALL'
+      );
+      return { ...draftPrev, nilaiAkademik: nextNilai };
     });
     showSaveNotification('Data berhasil disimpan & dihubungkan otomatis ke seluruh siswa!');
   };
@@ -1803,9 +2527,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
       const updatedNilai = prev.nilaiAkademik.map((n) => {
-        const matched = mapels.find(
-          (m) => m.mataPelajaran.trim().toLowerCase() === n.mataPelajaran.trim().toLowerCase()
-        );
+        const matched = mapels.find((m) => matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran));
         if (matched && matched.kkm !== undefined) {
           return { ...n, kkm: matched.kkm };
         }
@@ -1835,12 +2557,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextNilai = prev.nilaiAkademik.map((existing) => {
       if (filter?.kelas && existing.kelas !== filter.kelas) return existing;
       if (filter?.mataPelajaran && !matchesCanonicalSubject(existing.mataPelajaran, filter.mataPelajaran)) return existing;
-      if (semesterFilter && semesterFilter !== 'ALL' && existing.semester !== semesterFilter) return existing;
+      if (semesterFilter && semesterFilter !== 'ALL' && !matchesSemester(existing.semester, semesterFilter)) return existing;
 
       const matchedStudent = prev.siswa.find((s) => matchesStudentRecord(existing, s));
       const mapelObj = prev.mataPelajaran.find(
         (m) => matchesCanonicalSubject(existing.mataPelajaran, m.mataPelajaran)
       );
+      const subjectKkm = mapelObj?.kkm ?? existing.kkm ?? 75;
       const studentAgama = matchedStudent?.agama;
       const studentName = matchedStudent?.namaSiswa || existing.namaSiswa;
       const callName = formatStudentCallName(studentName, matchedStudent?.bukuInduk?.namaPanggilan);
@@ -1864,7 +2587,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           existing.mataPelajaran,
           lmTitles,
           kkmSettings,
-          callName
+          callName,
+          subjectKkm
         );
         const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
         const fallbackTp =
@@ -1877,16 +2601,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 studentName,
                 studentAgama,
                 kkmSettings,
-                matchedStudent?.bukuInduk?.namaPanggilan
+                matchedStudent?.bukuInduk?.namaPanggilan,
+                subjectKkm
               )
             : null;
-        const tertinggi = km.deskripsiTercapai || fallbackTp?.deskripsiTercapai || '';
-        const terendah = km.deskripsiPerluPeningkatan || fallbackTp?.deskripsiPerluPeningkatan || '';
-        const rapor =
-          km.deskripsiRapor ||
-          [tertinggi, terendah].filter(Boolean).join(' ').trim() ||
-          fallbackTp?.deskripsiRapor ||
-          '';
+        const tertinggi = existing.isManualDescription
+          ? existing.deskripsiTercapai
+          : km.deskripsiTercapai || fallbackTp?.deskripsiTercapai || existing.deskripsiTercapai || '';
+        const terendah = existing.isManualDescription
+          ? existing.deskripsiPerluPeningkatan
+          : km.deskripsiPerluPeningkatan || fallbackTp?.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan || '';
+        const rapor = existing.isManualDescription
+          ? existing.deskripsiRapor
+          : km.deskripsiRapor ||
+            [tertinggi, terendah].filter(Boolean).join(' ').trim() ||
+            fallbackTp?.deskripsiRapor ||
+            existing.deskripsiRapor ||
+            '';
 
         count++;
         return {
@@ -1894,17 +2625,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           idSiswa: matchedStudent?.idSiswa || existing.idSiswa,
           nisn: matchedStudent?.nisn || existing.nisn,
           namaSiswa: studentName,
-          kkm: mapelObj?.kkm ?? existing.kkm ?? 75,
+          kkm: subjectKkm,
           naSumatifTp: km.naSumatifTp,
           naSumatifLm: km.naSumatifLm,
           naSumatifSas: km.naSumatifSas,
           jumlahNilai: km.jumlahNilai,
           nilaiAkhir: finalNa,
-          predikat: getPredikatFromScore(finalNa, kkmSettings.kktpRanges),
-          capaianKompetensi: getCapaianFromScore(finalNa, kkmSettings.kktpRanges),
+          predikat: getPredikatFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+          capaianKompetensi: getCapaianFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
           deskripsiTercapai: tertinggi,
           deskripsiPerluPeningkatan: terendah,
-          deskripsiRapor: rapor
+          deskripsiRapor: rapor,
+          isManualDescription: Boolean(existing.isManualDescription)
         };
       }
 
@@ -1914,34 +2646,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!hasScore) {
         return {
           ...existing,
-          kkm: mapelObj?.kkm ?? existing.kkm ?? 75
+          kkm: subjectKkm
         };
       }
 
-      const tpResult = generateReportDescriptionFromTP(
-        existing.mataPelajaran,
-        existing.kelas,
-        effectiveNA,
-        prev.tujuanPembelajaran,
-        studentName,
-        studentAgama,
-        kkmSettings,
-        matchedStudent?.bukuInduk?.namaPanggilan
-      );
+      const tpResult = existing.isManualDescription
+        ? null
+        : generateReportDescriptionFromTP(
+            existing.mataPelajaran,
+            existing.kelas,
+            effectiveNA,
+            prev.tujuanPembelajaran,
+            studentName,
+            studentAgama,
+            kkmSettings,
+            matchedStudent?.bukuInduk?.namaPanggilan,
+            subjectKkm
+          );
       count++;
       return {
         ...existing,
         idSiswa: matchedStudent?.idSiswa || existing.idSiswa,
         nisn: matchedStudent?.nisn || existing.nisn,
         namaSiswa: studentName,
-        kkm: mapelObj?.kkm ?? existing.kkm ?? 75,
+        kkm: subjectKkm,
         jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (existing.jumlahNilai ?? 0),
         nilaiAkhir: effectiveNA,
-        predikat: getPredikatFromScore(effectiveNA, kkmSettings.kktpRanges),
-        capaianKompetensi: getCapaianFromScore(effectiveNA, kkmSettings.kktpRanges),
-        deskripsiTercapai: tpResult.deskripsiTercapai,
-        deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan,
-        deskripsiRapor: tpResult.deskripsiRapor
+        predikat: getPredikatFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+        capaianKompetensi: getCapaianFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+        deskripsiTercapai: tpResult ? tpResult.deskripsiTercapai : existing.deskripsiTercapai,
+        deskripsiPerluPeningkatan: tpResult ? tpResult.deskripsiPerluPeningkatan : existing.deskripsiPerluPeningkatan,
+        deskripsiRapor: tpResult ? tpResult.deskripsiRapor : existing.deskripsiRapor,
+        isManualDescription: Boolean(existing.isManualDescription)
       };
     });
 
@@ -2068,9 +2804,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const isSameStudentScoreTarget = (n: AcademicScore, target: AcademicScore) => {
+    if (n.kelas && target.kelas && n.kelas !== target.kelas) {
+      return false;
+    }
     const sameSubjectAndSem =
       matchesCanonicalSubject(n.mataPelajaran, target.mataPelajaran) &&
-      n.semester === target.semester;
+      matchesSemester(n.semester, target.semester);
     if (!sameSubjectAndSem) return false;
     if (target.idSiswa && n.idSiswa) {
       return n.idSiswa === target.idSiswa;
@@ -2121,16 +2860,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const normalizeAcademicScoreRecord = (prev: DatabaseState, rawNilai: AcademicScore): AcademicScore => {
     const canonical = resolveCanonicalStudent(prev.siswa, rawNilai);
+    const catalogMapel = !isAgamaSubjectName(canonical.mataPelajaran)
+      ? prev.mataPelajaran.find((m) => matchesCanonicalSubject(canonical.mataPelajaran, m.mataPelajaran))
+      : undefined;
+    const normalizedMapelName = catalogMapel?.mataPelajaran || canonical.mataPelajaran;
     const safeIdNilai =
       !canonical.idNilai || canonical.idNilai.startsWith('N_') || canonical.idNilai.startsWith('GS_N_')
         ? buildUniqueScoreId(
             canonical.idSiswa || canonical.nisn || canonical.namaSiswa || 'SISWA',
-            canonical.mataPelajaran,
+            normalizedMapelName,
             canonical.semester
           )
         : canonical.idNilai;
-    const withUniqueId = { ...canonical, idNilai: safeIdNilai };
+    const withUniqueId = { ...canonical, mataPelajaran: normalizedMapelName, idNilai: safeIdNilai };
     const kkmSettings = prev.kkmSettings || DEFAULT_KKM_SETTINGS;
+    const mapelObj = prev.mataPelajaran.find(
+      (m) => matchesCanonicalSubject(withUniqueId.mataPelajaran, m.mataPelajaran)
+    );
+    const subjectKkm = mapelObj?.kkm ?? withUniqueId.kkm ?? 75;
     if (hasKurikulumMerdekaInputs(withUniqueId)) {
       const matchedStudent = prev.siswa.find((s) => matchesStudentRecord(withUniqueId, s));
       const matchedTps = getMatchedTpsForSubjectAndStudent(
@@ -2155,31 +2902,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         withUniqueId.mataPelajaran,
         lmTitles,
         kkmSettings,
-        callName
+        callName,
+        subjectKkm
       );
       const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : withUniqueId.nilaiAkhir;
       return {
         ...withUniqueId,
+        kkm: subjectKkm,
         naSumatifTp: km.naSumatifTp,
         naSumatifLm: km.naSumatifLm,
         naSumatifSas: km.naSumatifSas,
         jumlahNilai: km.jumlahNilai,
         nilaiAkhir: finalNa,
-        predikat: getPredikatFromScore(finalNa, kkmSettings.kktpRanges),
-        capaianKompetensi: getCapaianFromScore(finalNa, kkmSettings.kktpRanges),
+        predikat: getPredikatFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+        capaianKompetensi: getCapaianFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
         deskripsiTercapai: km.deskripsiTercapai || withUniqueId.deskripsiTercapai,
         deskripsiPerluPeningkatan: km.deskripsiPerluPeningkatan || withUniqueId.deskripsiPerluPeningkatan,
         deskripsiRapor: km.deskripsiRapor || withUniqueId.deskripsiRapor
       };
     }
     const summary = calculateScoreSummaryFromFreeInputs(withUniqueId, SCORE_INPUT_FIELDS);
+    const effectiveManualNa = summary.filledCount > 0 ? summary.nilaiAkhir : (withUniqueId.nilaiAkhir ?? 0);
     return {
       ...withUniqueId,
-      jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (withUniqueId.jumlahNilai ?? 0)
+      kkm: subjectKkm,
+      jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (withUniqueId.jumlahNilai ?? 0),
+      ...(effectiveManualNa > 0
+        ? {
+            predikat: getPredikatFromScore(effectiveManualNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+            capaianKompetensi: getCapaianFromScore(effectiveManualNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings)
+          }
+        : {})
     };
   };
 
   const saveNilaiAkademik = (nilai: AcademicScore, silent = false) => {
+    markUserTouched();
     const updater = (prev: DatabaseState): DatabaseState => {
       const normalizedNilai = normalizeAcademicScoreRecord(prev, nilai);
       const idx = prev.nilaiAkademik.findIndex((n) =>
@@ -2202,6 +2960,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const bulkSaveNilai = (nilais: AcademicScore[], silent = false) => {
+    markUserTouched();
     const updater = (prev: DatabaseState): DatabaseState => {
       const nextNilai = [...prev.nilaiAkademik];
       nilais.forEach((rawN) => {
@@ -2224,145 +2983,172 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const syncAllScoresWithTPDescriptions = (forcedSemester?: SemesterType | 'ALL'): number => {
-    const semTarget: SemesterType | 'ALL' = forcedSemester || selectedSemester;
-    const targetSemesters: SemesterType[] = semTarget === 'ALL' ? ['1', '2'] : [semTarget];
+  const computeSyncedDatabaseWithTPDescriptions = (
+    baseDb: DatabaseState,
+    semTarget: SemesterType | 'ALL'
+  ): { nextDb: DatabaseState; countUpdated: number } => {
+    const targetSemesters: SemesterType[] = semTarget === 'ALL' ? ['Ganjil', 'Genap'] : [semTarget];
     let countUpdated = 0;
 
-    mutateDb((prev) => {
-      const syncedBase = syncAllStudents(prev);
-      const targetStudents = syncedBase.siswa.length > 0 ? syncedBase.siswa : prev.siswa;
-      const existingScores = [...syncedBase.nilaiAkademik];
+    const syncedBase = syncAllStudents(baseDb);
+    const targetStudents = syncedBase.siswa.length > 0 ? syncedBase.siswa : baseDb.siswa;
+    const existingScores = [...syncedBase.nilaiAkademik];
 
-      targetSemesters.forEach((sem) => {
-        targetStudents.forEach((s) => {
-          syncedBase.mataPelajaran.forEach((m) => {
-            const existingIdx = existingScores.findIndex(
-              (n) =>
-                ((n.idSiswa && n.idSiswa === s.idSiswa) ||
-                  (!isPlaceholderNisn(n.nisn) && n.nisn === s.nisn)) &&
-                matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
-                n.kelas === s.kelas &&
-                n.semester === sem
-            );
+    targetSemesters.forEach((sem) => {
+      targetStudents.forEach((s) => {
+        syncedBase.mataPelajaran.forEach((m) => {
+          const existingIdx = existingScores.findIndex(
+            (n) =>
+              ((n.idSiswa && n.idSiswa === s.idSiswa) ||
+                (!isPlaceholderNisn(n.nisn) && n.nisn === s.nisn)) &&
+              matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
+              n.kelas === s.kelas &&
+              matchesSemester(n.semester, sem)
+          );
 
-            if (existingIdx < 0) return;
+          if (existingIdx < 0) return;
 
-            const existing = existingScores[existingIdx];
-            const lmTitles = resolveLingkupMateriTitles(
-              syncedBase.lingkupMateriTitles,
-              s.kelas,
+          const existing = existingScores[existingIdx];
+          const lmTitles = resolveLingkupMateriTitles(
+            syncedBase.lingkupMateriTitles,
+            s.kelas,
+            m.mataPelajaran,
+            s.agama
+          );
+          const kkmSettings = syncedBase.kkmSettings || DEFAULT_KKM_SETTINGS;
+          const subjectKkm = m.kkm ?? existing.kkm ?? 75;
+          const callName = formatStudentCallName(s.namaSiswa, s.bukuInduk?.namaPanggilan);
+          if (hasKurikulumMerdekaInputs(existing)) {
+            const matchedTps = getMatchedTpsForSubjectAndStudent(
               m.mataPelajaran,
+              s.kelas,
+              syncedBase.tujuanPembelajaran,
               s.agama
             );
-            const kkmSettings = syncedBase.kkmSettings || DEFAULT_KKM_SETTINGS;
-            const callName = formatStudentCallName(s.namaSiswa, s.bukuInduk?.namaPanggilan);
-            if (hasKurikulumMerdekaInputs(existing)) {
-              const matchedTps = getMatchedTpsForSubjectAndStudent(
-                m.mataPelajaran,
-                s.kelas,
-                syncedBase.tujuanPembelajaran,
-                s.agama
-              );
-              const km = calculateKurikulumMerdekaScores(
-                existing,
-                matchedTps,
-                m.mataPelajaran,
-                lmTitles,
-                kkmSettings,
-                callName
-              );
-              const fallbackTp =
-                km.nilaiAkhir > 0
-                  ? generateReportDescriptionFromTP(
-                      m.mataPelajaran,
-                      s.kelas,
-                      km.nilaiAkhir,
-                      syncedBase.tujuanPembelajaran,
-                      s.namaSiswa,
-                      s.agama,
-                      kkmSettings,
-                      s.bukuInduk?.namaPanggilan
-                    )
-                  : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
-              existingScores[existingIdx] = {
-                ...existing,
-                idSiswa: s.idSiswa,
-                nisn: s.nisn,
-                namaSiswa: s.namaSiswa,
-                kkm: m.kkm ?? existing.kkm ?? 75,
-                naSumatifTp: km.naSumatifTp,
-                naSumatifLm: km.naSumatifLm,
-                naSumatifSas: km.naSumatifSas,
-                jumlahNilai: km.jumlahNilai,
-                nilaiAkhir: km.nilaiAkhir,
-                predikat: getPredikatFromScore(km.nilaiAkhir, kkmSettings.kktpRanges),
-                capaianKompetensi: getCapaianFromScore(km.nilaiAkhir, kkmSettings.kktpRanges),
-                deskripsiTercapai: km.deskripsiTercapai || fallbackTp.deskripsiTercapai,
-                deskripsiPerluPeningkatan: km.deskripsiPerluPeningkatan || fallbackTp.deskripsiPerluPeningkatan,
-                deskripsiRapor: km.deskripsiRapor || fallbackTp.deskripsiRapor
-              };
-              countUpdated++;
-              return;
-            }
-
-            const summary = calculateScoreSummaryFromFreeInputs(existing, SCORE_INPUT_FIELDS);
-            const effectiveNA = summary.filledCount > 0 ? summary.nilaiAkhir : existing.nilaiAkhir;
-            const hasScore = summary.filledCount > 0 || effectiveNA > 0;
-
-            if (!hasScore) {
-              existingScores[existingIdx] = {
-                ...existing,
-                idSiswa: s.idSiswa,
-                nisn: s.nisn,
-                namaSiswa: s.namaSiswa,
-                kkm: m.kkm ?? existing.kkm ?? 75,
-                jumlahNilai: 0,
-                nilaiAkhir: 0,
-                predikat: 'Perlu Bimbingan',
-                capaianKompetensi: 'Perlu Pendampingan',
-                deskripsiRapor: '',
-                deskripsiTercapai: '',
-                deskripsiPerluPeningkatan: ''
-              };
-              return;
-            }
-
-            const tpResult = generateReportDescriptionFromTP(
+            const km = calculateKurikulumMerdekaScores(
+              existing,
+              matchedTps,
               m.mataPelajaran,
-              s.kelas,
-              effectiveNA,
-              syncedBase.tujuanPembelajaran,
-              s.namaSiswa,
-              s.agama,
+              lmTitles,
               kkmSettings,
-              s.bukuInduk?.namaPanggilan
+              callName,
+              subjectKkm
             );
-
+            const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
+            const fallbackTp =
+              finalNa > 0
+                ? generateReportDescriptionFromTP(
+                    m.mataPelajaran,
+                    s.kelas,
+                    finalNa,
+                    syncedBase.tujuanPembelajaran,
+                    s.namaSiswa,
+                    s.agama,
+                    kkmSettings,
+                    s.bukuInduk?.namaPanggilan,
+                    subjectKkm
+                  )
+                : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
             existingScores[existingIdx] = {
               ...existing,
               idSiswa: s.idSiswa,
               nisn: s.nisn,
               namaSiswa: s.namaSiswa,
-              kkm: m.kkm ?? existing.kkm ?? 75,
-              jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (existing.jumlahNilai ?? 0),
-              nilaiAkhir: effectiveNA,
-              predikat: getPredikatFromScore(effectiveNA, kkmSettings.kktpRanges),
-              capaianKompetensi: getCapaianFromScore(effectiveNA, kkmSettings.kktpRanges),
-              deskripsiRapor: tpResult.deskripsiRapor,
-              deskripsiTercapai: tpResult.deskripsiTercapai,
-              deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan
+              kkm: subjectKkm,
+              naSumatifTp: km.naSumatifTp,
+              naSumatifLm: km.naSumatifLm,
+              naSumatifSas: km.naSumatifSas,
+              jumlahNilai: km.jumlahNilai,
+              nilaiAkhir: finalNa,
+              predikat: getPredikatFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+              capaianKompetensi: getCapaianFromScore(finalNa, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+              deskripsiTercapai: km.deskripsiTercapai || fallbackTp.deskripsiTercapai,
+              deskripsiPerluPeningkatan: km.deskripsiPerluPeningkatan || fallbackTp.deskripsiPerluPeningkatan,
+              deskripsiRapor: km.deskripsiRapor || fallbackTp.deskripsiRapor
             };
             countUpdated++;
-          });
+            return;
+          }
+
+          const summary = calculateScoreSummaryFromFreeInputs(existing, SCORE_INPUT_FIELDS);
+          const effectiveNA = summary.filledCount > 0 ? summary.nilaiAkhir : existing.nilaiAkhir;
+          const hasScore = summary.filledCount > 0 || effectiveNA > 0;
+
+          if (!hasScore) {
+            existingScores[existingIdx] = {
+              ...existing,
+              idSiswa: s.idSiswa,
+              nisn: s.nisn,
+              namaSiswa: s.namaSiswa,
+              kkm: subjectKkm,
+              jumlahNilai: 0,
+              nilaiAkhir: 0,
+              predikat: 'Perlu Bimbingan',
+              capaianKompetensi: 'Perlu Pendampingan',
+              deskripsiRapor: '',
+              deskripsiTercapai: '',
+              deskripsiPerluPeningkatan: ''
+            };
+            return;
+          }
+
+          const tpResult = generateReportDescriptionFromTP(
+            m.mataPelajaran,
+            s.kelas,
+            effectiveNA,
+            syncedBase.tujuanPembelajaran,
+            s.namaSiswa,
+            s.agama,
+            kkmSettings,
+            s.bukuInduk?.namaPanggilan,
+            subjectKkm
+          );
+
+          existingScores[existingIdx] = {
+            ...existing,
+            idSiswa: s.idSiswa,
+            nisn: s.nisn,
+            namaSiswa: s.namaSiswa,
+            kkm: subjectKkm,
+            jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (existing.jumlahNilai ?? 0),
+            nilaiAkhir: effectiveNA,
+            predikat: getPredikatFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+            capaianKompetensi: getCapaianFromScore(effectiveNA, kkmSettings.kktpRanges, subjectKkm, kkmSettings),
+            deskripsiRapor: tpResult.deskripsiRapor,
+            deskripsiTercapai: tpResult.deskripsiTercapai,
+            deskripsiPerluPeningkatan: tpResult.deskripsiPerluPeningkatan
+          };
+          countUpdated++;
         });
       });
+    });
 
-      return {
+    return {
+      nextDb: {
         ...syncedBase,
         nilaiAkademik: existingScores
-      };
-    });
+      },
+      countUpdated
+    };
+  };
+
+  const persistLocalSnapshot = async (snapshot: DatabaseState) => {
+    markUserTouched();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+      // Fallback to IndexedDB below
+    }
+    await saveDbToIndexedDb(snapshot);
+    const summary = await saveSafetyBackupToIndexedDb(snapshot, 'simpan');
+    if (summary) setSafetyBackupInfo(summary);
+  };
+
+  const syncAllScoresWithTPDescriptions = (forcedSemester?: SemesterType | 'ALL'): number => {
+    const semTarget: SemesterType | 'ALL' = forcedSemester || selectedSemester;
+    const { nextDb, countUpdated } = computeSyncedDatabaseWithTPDescriptions(db, semTarget);
+    mutateDb(() => nextDb);
+    void persistLocalSnapshot(nextDb);
 
     showSaveNotification(
       `Berhasil menghubungkan rumus TP ke Deskripsi Capaian Tertinggi, Terendah & Rapor (${countUpdated} data nilai terhubung)!`
@@ -2371,13 +3157,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveAllData = () => {
-    triggerGlobalSave(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-        showSaveNotification('Seluruh data rapor dan administrasi sekolah berhasil disimpan!');
-      } catch {
-        showSaveNotification('Data berhasil disimpan ke sistem lokal!');
-      }
+    void triggerGlobalSave(async () => {
+      await persistLocalSnapshot(db);
+      showSaveNotification('Seluruh data rapor dan administrasi sekolah berhasil disimpan secara lokal (Offline)!');
     });
   };
 
@@ -2394,12 +3176,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [db]);
 
   const syncAllData = () => {
-    // 1. Hubungkan seluruh siswa ke seluruh kelas, mapel, kehadiran, ekstra, catatan, P5, keputusan & TP Rapor
-    mutateDb((prev) => syncAllStudents(prev));
-    const countUpdated = syncAllScoresWithTPDescriptions();
+    const { nextDb, countUpdated } = computeSyncedDatabaseWithTPDescriptions(db, 'ALL');
+    mutateDb(() => nextDb);
+    void triggerGlobalSave(async () => {
+      await persistLocalSnapshot(nextDb);
+      showSaveNotification(
+        `Semua data (Sekolah, Siswa, TP Mapel, Nilai Rapor, Kehadiran, Ekstra, Catatan Wali, P5 & Buku Induk) berhasil disinkronkan secara offline (${countUpdated} capaian TP terhubung)!`
+      );
+    });
+  };
 
+  const syncAndExportOfflineDirect = () => {
+    const { nextDb, countUpdated } = computeSyncedDatabaseWithTPDescriptions(db, 'ALL');
+    mutateDb(() => nextDb);
+    void triggerGlobalSave(async () => {
+      await persistLocalSnapshot(nextDb);
+    });
+    const exportInfo = exportComprehensiveOfflineExcel(
+      nextDb,
+      selectedKelas,
+      selectedSemester
+    );
     showSaveNotification(
-      `Semua data (Sekolah, Siswa, TP Mapel, Nilai Rapor, Kehadiran, Ekstra, Catatan Wali) berhasil disinkronkan & dihubungkan (${countUpdated} capaian TP terhubung)!`
+      `Sinkronisasi & Ekspor Langsung Offline selesai! File Excel (${exportInfo.sheetCount} sheet, ${exportInfo.scoreCount} nilai, ${countUpdated} TP) berhasil diunduh tanpa internet.`
     );
   };
 
@@ -2736,7 +3535,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!parsed.sekolah || !parsed.siswa || !parsed.guru) {
         return { success: false, message: 'Format file tidak sesuai skema database Rapor SD Negeri Balil!' };
       }
-      setDb(syncAllStudents(parsed));
+      void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_impor_json').then((summary) => {
+        if (summary) setSafetyBackupInfo(summary);
+      });
+      markUserTouched();
+      setUndoStack((u) => [...u.slice(-25), dbRef.current]);
+      setRedoStack([]);
+      setDb(reconcileLoadedDatabase(parsed));
       return { success: true, message: 'Database berhasil dipulihkan (restore) & disinkronkan!' };
     } catch (err) {
       return { success: false, message: 'Gagal membaca file JSON. Pastikan file valid!' };
@@ -2831,8 +3636,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetDatabase = () => {
-    setDb(INITIAL_DATABASE);
-    localStorage.removeItem(STORAGE_KEY);
+    void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_reset_default').then((summary) => {
+      if (summary) setSafetyBackupInfo(summary);
+    });
+    setUndoStack((u) => [...u.slice(-25), dbRef.current]);
+    setRedoStack([]);
+    const freshDefault = reconcileLoadedDatabase(INITIAL_DATABASE);
+    setDb(freshDefault);
   };
 
   const createEmptySekolah = (prevSekolah: SchoolIdentity): SchoolIdentity => ({
@@ -2868,6 +3678,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const clearAllData = (includeSekolah = true) => {
+    void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_bersihkan_semua').then((summary) => {
+      if (summary) setSafetyBackupInfo(summary);
+    });
     mutateDb((prev) => ({
       ...prev,
       sekolah: includeSekolah ? createEmptySekolah(prev.sekolah) : prev.sekolah,
@@ -2892,12 +3705,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedMapelForPrint([]);
     showSaveNotification(
       includeSekolah
-        ? 'Seluruh data pada semua menu (termasuk Identitas Sekolah) berhasil dibersihkan! Gunakan Undo jika ingin membatalkan.'
+        ? 'Seluruh data pada semua menu (termasuk Identitas Sekolah) berhasil dibersihkan! Gunakan Undo atau Auto-Backup jika ingin memulihkan.'
         : 'Seluruh data operasional pada semua menu (Siswa, Kelas, Mapel, TP, Nilai, Ekskul, Kehadiran, Catatan, P5, Piagam) berhasil dibersihkan!'
     );
   };
 
   const clearCurrentMenuData = (targetMenu?: MenuKey) => {
+    void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_bersihkan_menu').then((summary) => {
+      if (summary) setSafetyBackupInfo(summary);
+    });
     const menu = targetMenu || activeMenu;
     switch (menu) {
       case 'identitas_sekolah':
@@ -3005,6 +3821,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetNorm = (subjectName || '').trim().toLowerCase();
     if (!targetNorm) return;
 
+    void saveSafetyBackupToIndexedDb(dbRef.current, 'sebelum_bersihkan_mapel').then((summary) => {
+      if (summary) setSafetyBackupInfo(summary);
+    });
+
     const {
       scope = 'nilai_only',
       kelasOnly = true,
@@ -3023,11 +3843,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (scope === 'nilai_only' || scope === 'nilai_and_tp' || scope === 'kkm_and_mapel') {
         const filteredNilai = prev.nilaiAkademik.filter((n) => {
-          const sameSubject = (n.mataPelajaran || '').trim().toLowerCase() === targetNorm;
+          const sameSubject =
+            (n.mataPelajaran || '').trim().toLowerCase() === targetNorm ||
+            matchesCanonicalSubject(n.mataPelajaran, subjectName);
           if (!sameSubject) return true;
           if (scope !== 'kkm_and_mapel') {
             if (kelasOnly && n.kelas !== selectedKelas) return true;
-            if (semesterOnly && n.semester !== selectedSemester) return true;
+            if (semesterOnly && !matchesSemester(n.semester, selectedSemester)) return true;
           }
           return false;
         });
@@ -3037,7 +3859,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (scope === 'tp_only' || scope === 'nilai_and_tp' || scope === 'kkm_and_mapel') {
         const filteredTp = prev.tujuanPembelajaran.filter((tp) => {
-          const sameSubject = (tp.mataPelajaran || '').trim().toLowerCase() === targetNorm;
+          const sameSubject =
+            (tp.mataPelajaran || '').trim().toLowerCase() === targetNorm ||
+            matchesCanonicalSubject(tp.mataPelajaran, subjectName);
           if (!sameSubject) return true;
           if (scope !== 'kkm_and_mapel' && kelasOnly && tp.kelas !== selectedKelas) return true;
           return false;
@@ -3048,7 +3872,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Object.keys(nextLm).forEach((scopeKey) => {
           const [klsPart, mapelPart] = scopeKey.split('::');
           const subjNorm = (mapelPart || '').trim().toLowerCase();
-          if (subjNorm === targetNorm) {
+          if (subjNorm === targetNorm || matchesCanonicalSubject(mapelPart || '', subjectName)) {
             if (scope === 'kkm_and_mapel' || !kelasOnly || klsPart === selectedKelas) {
               delete nextLm[scopeKey];
             }
@@ -3058,7 +3882,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (scope === 'kkm_and_mapel') {
         const filteredMapel = prev.mataPelajaran.filter(
-          (m) => (m.mataPelajaran || '').trim().toLowerCase() !== targetNorm
+          (m) =>
+            (m.mataPelajaran || '').trim().toLowerCase() !== targetNorm &&
+            !matchesCanonicalSubject(m.mataPelajaran, subjectName)
         );
         removedMapelCount = prev.mataPelajaran.length - filteredMapel.length;
         nextMapel = filteredMapel;
@@ -3189,6 +4015,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncAllScoresWithTPDescriptions,
         saveAllData,
         syncAllData,
+        syncAndExportOfflineDirect,
         globalSaveStatus,
         lastSavedTime,
         triggerGlobalSave,
@@ -3200,6 +4027,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
         refreshData,
+        safetyBackupInfo,
+        restoreLatestSafetyBackup,
+        createManualSafetyBackup,
         // Display & Device Mode
         displayMode,
         setDisplayMode,
@@ -3228,6 +4058,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPrintTextItalic,
         printTextAlign,
         setPrintTextAlign,
+        printTextUnderline,
+        setPrintTextUnderline,
+        printTextUnderlineStyle,
+        setPrintTextUnderlineStyle,
+        printTextStrikethrough,
+        setPrintTextStrikethrough,
+        printScriptMode,
+        setPrintScriptMode,
+        printTextCase,
+        setPrintTextCase,
+        printTextEffect,
+        setPrintTextEffect,
+        printTextColor,
+        setPrintTextColor,
+        printHighlightColor,
+        setPrintHighlightColor,
+        printTextIndentPx,
+        setPrintTextIndentPx,
+        printListMode,
+        setPrintListMode,
+        printTableShading,
+        setPrintTableShading,
+        printBorderPreset,
+        setPrintBorderPreset,
+        resetWordFormatting,
         printLogoScale,
         setPrintLogoScale,
         coverLogoDimensions,

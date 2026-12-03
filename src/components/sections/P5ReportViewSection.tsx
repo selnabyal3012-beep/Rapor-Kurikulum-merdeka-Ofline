@@ -5,6 +5,7 @@ import { P5Predicate } from '../../types';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { PrintTypographyControl } from '../common/PrintTypographyControl';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
 import { matchesStudentRecord } from '../../utils/studentSyncHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 import { triggerSafePrint } from '../../utils/printHelper';
@@ -102,6 +103,32 @@ export const P5ReportViewSection: React.FC = () => {
   const handleImportFile = async (file: File) => {
     await parseAndImportTemplate(file, 'template_nilai_p5', appContext);
   };
+
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () => {
+      if (!currentStudent) return '';
+      const lines: string[] = [];
+      projekList.forEach((pr, idx) => {
+        lines.push(`Projek ${idx + 1}: ${pr.namaProjek} (${pr.tema})`);
+        const scores = db.p5Nilai.filter(
+          (n) => n.idProjek === pr.idProjek && matchesStudentRecord(n, currentStudent)
+        );
+        scores.forEach((sc, i) => {
+          lines.push(`  ${i + 1}. ${sc.dimensi} [${sc.capaian}]: ${sc.deskripsi}`);
+        });
+      });
+      return [
+        `RAPOR P5 — ${currentStudent.namaSiswa}`,
+        `Kelas: ${selectedKelas} | Semester: ${selectedSemester} | Fase: ${selectedFase}`,
+        ...lines
+      ].join('\n');
+    },
+    sortLabels: {
+      asc: 'Dimensi P5 diurutkan A → Z',
+      desc: 'Dimensi P5 diurutkan Z → A',
+      default: 'Urutan dimensi P5 dikembalikan ke standar'
+    }
+  });
 
   return (
     <div className="space-y-2.5">
@@ -239,9 +266,31 @@ export const P5ReportViewSection: React.FC = () => {
       `}</style>
 
       {/* PENGATURAN BENTUK HURUF & UKURAN HURUF CETAK RAPOR P5 */}
-      <PrintTypographyControl className="mb-4" />
+      <PrintTypographyControl className="mb-2" />
+
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Rapor P5"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • ${
+          selectedSemester === 'Genap' || selectedSemester === '2' ? 'Sem 2' : 'Sem 1'
+        }`}
+        students={siswaKelas.map((s) => ({
+          id: s.idSiswa,
+          label: `${s.namaSiswa} (${s.nisn || '-'})`
+        }))}
+        selectedStudentId={currentStudent.idSiswa}
+        onSelectStudent={(id) => setPrintTargetStudentId(id)}
+        onPrevStudent={handlePrevStudent}
+        onNextStudent={handleNextStudent}
+        ribbonProps={wordBar.ribbonProps}
+      />
 
       {/* Official P5 Report Paper (F4 / A4 Vertikal or Horizontal Printable Area) */}
+      <div
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`printable-print-zone ${wordBar.stageClasses}`}
+      >
       <div
         className={`report-typography-scope report-paper-sheet bg-white shadow-2xs border border-slate-200 ${sheetMaxWClass} mx-auto print:shadow-none print:border-none print:p-0 print:m-0 print:max-w-none print:w-full printable-area text-slate-900`}
         style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
@@ -342,9 +391,17 @@ export const P5ReportViewSection: React.FC = () => {
 
         {/* PROJEK RESULTS */}
         {projekList.map((pr, pIdx) => {
-          const studentScores = db.p5Nilai.filter(
+          const rawScores = db.p5Nilai.filter(
             (n) => n.idProjek === pr.idProjek && matchesStudentRecord(n, currentStudent)
           );
+          const studentScores =
+            wordBar.subjectSortOrder === 'default'
+              ? rawScores
+              : [...rawScores].sort((a, b) =>
+                  wordBar.subjectSortOrder === 'asc'
+                    ? a.dimensi.localeCompare(b.dimensi, 'id')
+                    : b.dimensi.localeCompare(a.dimensi, 'id')
+                );
 
           return (
             <div key={pr.idProjek} className="mb-8">
@@ -404,7 +461,7 @@ export const P5ReportViewSection: React.FC = () => {
                         {sc.capaian === 'SB' && <Check size={16} className="mx-auto text-slate-900" />}
                       </td>
 
-                      <td className="border border-slate-900 py-2 px-3 text-slate-700 leading-relaxed">
+                      <td className="border border-slate-900 py-2 px-3 text-slate-700 leading-relaxed report-desc-cell">
                         {sc.deskripsi}
                       </td>
                     </tr>
@@ -462,6 +519,7 @@ export const P5ReportViewSection: React.FC = () => {
             <p className="text-[11px] font-mono text-slate-600">NIP. {db.sekolah.nipKepalaSekolah}</p>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

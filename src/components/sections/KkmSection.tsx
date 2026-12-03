@@ -29,6 +29,7 @@ import {
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 import {
   buildKktpDescriptionSentence,
+  computeStandardKktpRangesForKkm,
   formatStudentCallName,
   resolveKktpRangeForScore
 } from '../../utils/tpDescriptionHelper';
@@ -131,6 +132,7 @@ export const KkmSection: React.FC = () => {
       (i) => base.muatanLokalNames?.[i] ?? existingMulok[i] ?? ''
     );
     return {
+      useKkmFormula: base.useKkmFormula ?? true,
       deskripsiDenganRentangPredikat: base.deskripsiDenganRentangPredikat ?? true,
       deskripsiDiawaliNamaPanggilan: base.deskripsiDiawaliNamaPanggilan ?? true,
       bobot: {
@@ -306,8 +308,16 @@ export const KkmSection: React.FC = () => {
   // Primary Action: Save KKM all subjects + Bobot + KKTP + Deskripsi options & connect to all subjects & reports
   const handleConnectFormulaToAllSubjects = () => {
     const mergedMapels = buildMergedMataPelajaran();
+    const nextSettings: KkmGlobalSettings =
+      settings.useKkmFormula !== false
+        ? {
+            ...settings,
+            kktpRanges: computeStandardKktpRangesForKkm(referenceKkmForKktp, settings.kktpRanges)
+          }
+        : settings;
+    setSettings(nextSettings);
     triggerSave(async () => {
-      saveKkmSettingsAndApplyFormula(settings, mergedMapels);
+      saveKkmSettingsAndApplyFormula(nextSettings, mergedMapels);
     });
   };
 
@@ -337,8 +347,13 @@ export const KkmSection: React.FC = () => {
       return next;
     });
     setMulokKkmBySlot([uniformValue, uniformValue, uniformValue, uniformValue, uniformValue]);
+    setSettings((prev) => ({
+      ...prev,
+      useKkmFormula: true,
+      kktpRanges: computeStandardKktpRangesForKkm(uniformValue, prev.kktpRanges)
+    }));
     showSaveNotification(
-      `Nilai KKM seragam ${uniformValue} diisi pada semua mapel. Klik "Masukan Rumus & Hubungkan ke Semua Mapel" untuk menyambungkan.`
+      `Nilai KKM seragam ${uniformValue} & rentang KKTP standar diisi untuk semua mapel. Klik "Masukan Rumus & Hubungkan ke Semua Mapel" untuk menyambungkan.`
     );
   };
 
@@ -412,6 +427,37 @@ export const KkmSection: React.FC = () => {
     });
   };
 
+  // Average KKM summary & per-subject KKM reference for KKTP display
+  const previewMapels = useMemo(() => buildMergedMataPelajaran(), [
+    wajibBeforeSeni,
+    wajibAfterSeni,
+    settings.seniPilihanAktif,
+    settings.muatanLokalCount,
+    settings.muatanLokalNames,
+    kkmBySubjectKey,
+    mulokKkmBySlot
+  ]);
+
+  const avgKkm = useMemo(() => {
+    if (previewMapels.length === 0) return 75;
+    const sum = previewMapels.reduce((acc, m) => acc + (m.kkm ?? 75), 0);
+    return Math.round(sum / previewMapels.length);
+  }, [previewMapels]);
+
+  const referenceKkmForKktp = useMemo(() => {
+    if (selectedBobotScope !== 'GLOBAL') {
+      const matched = previewMapels.find((m) => m.mataPelajaran === selectedBobotScope);
+      if (matched && typeof matched.kkm === 'number') return matched.kkm;
+    }
+    return avgKkm;
+  }, [selectedBobotScope, previewMapels, avgKkm]);
+
+  const displayedKktpRanges = useMemo(() => {
+    return settings.useKkmFormula !== false
+      ? computeStandardKktpRangesForKkm(referenceKkmForKktp, settings.kktpRanges)
+      : settings.kktpRanges;
+  }, [settings.useKkmFormula, settings.kktpRanges, referenceKkmForKktp]);
+
   // KKTP Row Handler
   const handleUpdateKktpRow = (
     idx: number,
@@ -419,7 +465,11 @@ export const KkmSection: React.FC = () => {
     value: string
   ) => {
     setSettings((prev) => {
-      const nextRanges = prev.kktpRanges.map((item, rIdx) => {
+      const sourceRanges =
+        prev.useKkmFormula !== false && (field === 'min' || field === 'max')
+          ? computeStandardKktpRangesForKkm(referenceKkmForKktp, prev.kktpRanges)
+          : prev.kktpRanges;
+      const nextRanges = sourceRanges.map((item, rIdx) => {
         if (rIdx !== idx) return item;
         if (field === 'min' || field === 'max') {
           const num = Math.min(100, Math.max(0, Number(value) || 0));
@@ -427,8 +477,23 @@ export const KkmSection: React.FC = () => {
         }
         return { ...item, [field]: value };
       });
-      return { ...prev, kktpRanges: nextRanges };
+      return {
+        ...prev,
+        useKkmFormula: field === 'min' || field === 'max' ? false : prev.useKkmFormula,
+        kktpRanges: nextRanges
+      };
     });
+  };
+
+  const handleEnableStandardKkmFormula = () => {
+    setSettings((prev) => ({
+      ...prev,
+      useKkmFormula: true,
+      kktpRanges: computeStandardKktpRangesForKkm(referenceKkmForKktp, prev.kktpRanges)
+    }));
+    showSaveNotification(
+      `Rumus standar KKTP berbasis KKM (${referenceKkmForKktp}) aktif: tiap mapel otomatis mengikuti KKM masing-masing.`
+    );
   };
 
   // Live Formula Display
@@ -455,7 +520,12 @@ export const KkmSection: React.FC = () => {
               totalBobot
           )
         : 0;
-    const matchedKktp = resolveKktpRangeForScore(weighted, settings.kktpRanges);
+    const matchedKktp = resolveKktpRangeForScore(
+      weighted,
+      displayedKktpRanges,
+      referenceKkmForKktp,
+      settings
+    );
     const callName = formatStudentCallName(
       filteredStudent?.namaSiswa || db.siswa[0]?.namaSiswa || 'Manuela',
       filteredStudent?.bukuInduk?.namaPanggilan || db.siswa[0]?.bukuInduk?.namaPanggilan
@@ -464,7 +534,8 @@ export const KkmSection: React.FC = () => {
       weighted,
       'memahami materi dan menyelesaikan latihan soal dengan tepat',
       settings,
-      callName
+      callName,
+      referenceKkmForKktp
     );
     return {
       sampleTp,
@@ -475,24 +546,17 @@ export const KkmSection: React.FC = () => {
       callName,
       sampleSentence
     };
-  }, [activeBobotTp, activeBobotLm, activeBobotSas, totalBobot, settings, filteredStudent, db.siswa]);
-
-  // Average KKM summary
-  const previewMapels = useMemo(() => buildMergedMataPelajaran(), [
-    wajibBeforeSeni,
-    wajibAfterSeni,
-    settings.seniPilihanAktif,
-    settings.muatanLokalCount,
-    settings.muatanLokalNames,
-    kkmBySubjectKey,
-    mulokKkmBySlot
+  }, [
+    activeBobotTp,
+    activeBobotLm,
+    activeBobotSas,
+    totalBobot,
+    displayedKktpRanges,
+    referenceKkmForKktp,
+    settings,
+    filteredStudent,
+    db.siswa
   ]);
-
-  const avgKkm = useMemo(() => {
-    if (previewMapels.length === 0) return 75;
-    const sum = previewMapels.reduce((acc, m) => acc + (m.kkm ?? 75), 0);
-    return Math.round(sum / previewMapels.length);
-  }, [previewMapels]);
 
   // Excel Export & Import
   const handleExportExcel = () => {
@@ -526,9 +590,9 @@ export const KkmSection: React.FC = () => {
 
     const wsKktp = buildStyledExcelSheet({
       title: 'KRITERIA KETERCAPAIAN TUJUAN PEMBELAJARAN (KKTP)',
-      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran}`,
+      subtitle: `${db.sekolah.namaSekolah || 'SD NEGERI BALIL'} • Tahun Pelajaran: ${db.sekolah.tahunPelajaran} • Acuan KKM: ${referenceKkmForKktp}`,
       headers: ['NO', 'RENTANG MIN', 'RENTANG MAX', 'PREDIKAT', 'KALIMAT AWAL DESKRIPSI RAPOR'],
-      rows: settings.kktpRanges.map((r, idx) => [
+      rows: displayedKktpRanges.map((r, idx) => [
         idx + 1,
         r.min,
         r.max,
@@ -990,7 +1054,7 @@ export const KkmSection: React.FC = () => {
                   <span>Isi KKM Seragam Cepat:</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
-                  {[70, 72, 75, 78, 80].map((val) => (
+                  {[60, 65, 70, 72, 75, 78, 80].map((val) => (
                     <button
                       key={val}
                       type="button"
@@ -1020,31 +1084,89 @@ export const KkmSection: React.FC = () => {
 
           {/* COLUMN 2: BOBOT NILAI RAPOR + LIVE FORMULA + INFORMASI */}
           <div className="space-y-2.5">
-            <div className="bg-white border-2 border-red-600 px-2 py-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-black text-slate-900 shrink-0">Rumus Untuk:</span>
-              <select
-                value={selectedBobotScope}
-                onChange={(e) => setSelectedBobotScope(e.target.value)}
-                aria-label="Pilih cakupan rumus bobot nilai rapor"
-                className="flex-1 min-w-[160px] px-2 py-1 bg-amber-50 border border-slate-700 font-bold text-slate-950 rounded-xs cursor-pointer"
-              >
-                <option value="GLOBAL">Semua Mapel (Rumus Umum)</option>
-                {previewMapels.map((m) => (
-                  <option key={m.kode || m.mataPelajaran} value={m.mataPelajaran}>
-                    {m.mataPelajaran}
-                    {settings.bobotPerMapel?.[m.mataPelajaran] ? ' ★ (Rumus Khusus)' : ''}
-                  </option>
-                ))}
-              </select>
-              {isCustomBobotScope && (
+            <div className="bg-white border-2 border-red-600 px-2 py-1.5 space-y-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-black text-slate-900 shrink-0">Rumus Untuk:</span>
+                <select
+                  value={selectedBobotScope}
+                  onChange={(e) => setSelectedBobotScope(e.target.value)}
+                  aria-label="Pilih cakupan rumus bobot nilai rapor"
+                  className="flex-1 min-w-[160px] px-2 py-1 bg-amber-50 border border-slate-700 font-bold text-slate-950 rounded-xs cursor-pointer"
+                >
+                  <option value="GLOBAL">Semua Mapel (Rumus Umum)</option>
+                  {previewMapels.map((m) => (
+                    <option key={m.kode || m.mataPelajaran} value={m.mataPelajaran}>
+                      {m.mataPelajaran}
+                      {settings.bobotPerMapel?.[m.mataPelajaran] ? ' ★ (Rumus Khusus)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {isCustomBobotScope && (
+                  <button
+                    type="button"
+                    onClick={handleResetCustomScopeBobot}
+                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-500 text-[10px] font-bold text-slate-800 rounded-xs cursor-pointer"
+                  >
+                    Ikuti Umum
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
-                  onClick={handleResetCustomScopeBobot}
-                  className="px-2 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-500 text-[10px] font-bold text-slate-800 rounded-xs cursor-pointer"
+                  onClick={() => setSelectedBobotScope('GLOBAL')}
+                  className={`px-2 py-0.5 text-[10px] font-bold border rounded-xs cursor-pointer ${
+                    selectedBobotScope === 'GLOBAL'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-400'
+                  }`}
                 >
-                  Ikuti Umum
+                  Rumus Umum
                 </button>
-              )}
+                {(() => {
+                  const agamaMapel = previewMapels.find((m) =>
+                    m.mataPelajaran.toLowerCase().includes('agama')
+                  )?.mataPelajaran;
+                  const pknMapel = previewMapels.find((m) => {
+                    const low = m.mataPelajaran.toLowerCase();
+                    return low.includes('pancasila') || low === 'ppkn' || low === 'pkn';
+                  })?.mataPelajaran;
+                  return (
+                    <>
+                      {agamaMapel && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBobotScope(agamaMapel)}
+                          className={`px-2 py-0.5 text-[10px] font-bold border rounded-xs cursor-pointer ${
+                            selectedBobotScope === agamaMapel
+                              ? 'bg-amber-600 text-white border-amber-700'
+                              : settings.bobotPerMapel?.[agamaMapel]
+                              ? 'bg-amber-100 text-amber-950 border-amber-600'
+                              : 'bg-white hover:bg-amber-50 text-slate-800 border-amber-500'
+                          }`}
+                        >
+                          Khusus Agama{settings.bobotPerMapel?.[agamaMapel] ? ' ★' : ''}
+                        </button>
+                      )}
+                      {pknMapel && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBobotScope(pknMapel)}
+                          className={`px-2 py-0.5 text-[10px] font-bold border rounded-xs cursor-pointer ${
+                            selectedBobotScope === pknMapel
+                              ? 'bg-emerald-700 text-white border-emerald-800'
+                              : settings.bobotPerMapel?.[pknMapel]
+                              ? 'bg-emerald-100 text-emerald-950 border-emerald-600'
+                              : 'bg-white hover:bg-emerald-50 text-slate-800 border-emerald-600'
+                          }`}
+                        >
+                          Khusus PKN{settings.bobotPerMapel?.[pknMapel] ? ' ★' : ''}
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
             </div>
 
             <div className="bg-white border-2 border-red-600 overflow-hidden">
@@ -1164,6 +1286,49 @@ export const KkmSection: React.FC = () => {
 
           {/* COLUMN 3: KKTP TABLE + LIVE FORMULA SIMULATION */}
           <div className="space-y-2.5">
+            <div className="bg-white border-2 border-red-600 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <label className="inline-flex items-center gap-1.5 font-extrabold text-slate-950 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={settings.useKkmFormula !== false}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setSettings((prev) => ({
+                      ...prev,
+                      useKkmFormula: checked,
+                      kktpRanges: checked
+                        ? computeStandardKktpRangesForKkm(referenceKkmForKktp, prev.kktpRanges)
+                        : computeStandardKktpRangesForKkm(referenceKkmForKktp, prev.kktpRanges)
+                    }));
+                  }}
+                  className="w-3.5 h-3.5 accent-emerald-700 cursor-pointer"
+                />
+                <span>Rumus Standar KKM Otomatis (Di Bawah KKM = Perlu Bimbingan, Di Atas KKM = Baik)</span>
+              </label>
+
+              <div className="flex items-center gap-1">
+                <span className="px-2 py-0.5 bg-amber-100 border border-amber-500 text-amber-950 font-mono font-black rounded-xs">
+                  {selectedBobotScope !== 'GLOBAL'
+                    ? `KKM ${selectedBobotScope}: ${referenceKkmForKktp}`
+                    : `Acuan KKM: ${referenceKkmForKktp}`}
+                </span>
+                {settings.useKkmFormula === false && (
+                  <button
+                    type="button"
+                    onClick={handleEnableStandardKkmFormula}
+                    className="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xs cursor-pointer"
+                  >
+                    Aktifkan Rumus KKM
+                  </button>
+                )}
+              </div>
+              {settings.useKkmFormula !== false && (
+                <div className="w-full text-[10px] text-emerald-800 font-semibold leading-snug">
+                  Setiap mata pelajaran memakai interval standar dari KKM masing-masing (&lt; KKM = Perlu bimbingan, ≥ KKM = Cukup / Baik / Sangat baik). Pilih mapel di &ldquo;Rumus Untuk&rdquo; untuk cek rentangnya.
+                </div>
+              )}
+            </div>
+
             <div className="bg-white border-2 border-red-600 overflow-x-auto">
               <table className="w-full border-collapse text-xs">
                 <thead>
@@ -1190,7 +1355,7 @@ export const KkmSection: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {settings.kktpRanges.map((row, idx) => (
+                  {displayedKktpRanges.map((row, idx) => (
                     <tr key={row.id} className="bg-white hover:bg-amber-50/40">
                       <td className="border border-red-600 px-1.5 py-2 text-center">
                         <div className="inline-flex items-center justify-center gap-1 font-serif font-black text-slate-950">

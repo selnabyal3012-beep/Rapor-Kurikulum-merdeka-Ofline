@@ -23,7 +23,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_KKM_SETTINGS } from '../../data/defaultData';
 import { AcademicScore, Student } from '../../types';
-import { matchesStudentScore } from '../../utils/studentSyncHelper';
+import { matchesStudentScore, findBestMatchingScore } from '../../utils/studentSyncHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 
 interface ChartSubjectCol {
@@ -345,23 +345,16 @@ export const ReportSummarySection: React.FC = () => {
     student: Student,
     col: ChartSubjectCol
   ): AcademicScore | undefined => {
-    const studentScores = db.nilaiAkademik.filter(
-      (n) => matchesStudentScore(n, student) && n.semester === selectedSemester
+    const primaryMatch = findBestMatchingScore(
+      db.nilaiAkademik,
+      student,
+      col.label,
+      selectedSemester,
+      selectedKelas
     );
-
-    if (col.isAgama) {
-      const agamaName = (student.agama || '').trim().toLowerCase();
-      const exactReligion = agamaName
-        ? studentScores.find((n) => {
-            const mp = n.mataPelajaran.trim().toLowerCase();
-            return mp.includes('agama') && mp.includes(agamaName);
-          })
-        : undefined;
-      if (exactReligion) return exactReligion;
-      return studentScores.find((n) => n.mataPelajaran.trim().toLowerCase().includes('agama'));
-    }
-
-    return studentScores.find((n) => {
+    if (primaryMatch) return primaryMatch;
+    return db.nilaiAkademik.find((n) => {
+      if (!matchesStudentScore(n, student) || n.semester !== selectedSemester) return false;
       const mp = n.mataPelajaran.trim().toLowerCase();
       return col.matchNames.some((mn) => mn === mp);
     });

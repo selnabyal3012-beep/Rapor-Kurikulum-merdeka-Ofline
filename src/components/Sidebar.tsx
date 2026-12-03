@@ -31,9 +31,11 @@ import {
   PanelLeft,
   SlidersHorizontal,
   BookUser,
-  X
+  X,
+  WifiOff
 } from 'lucide-react';
 import { useApp, MenuKey } from '../context/AppContext';
+import { usePWA } from '../hooks/usePWA';
 import { InstallPcModal } from './modals/InstallPcModal';
 
 interface MenuItem {
@@ -77,8 +79,7 @@ const MENU_ITEMS: MenuItem[] = [
   { key: 'piagam', label: 'PIAGAM PENGHARGAAN', icon: <Medal size={17} />, category: 'output' },
   { key: 'template_data', label: 'TEMPLATE DATA SEMUA MENU', icon: <FolderDown size={17} />, category: 'output' },
   { key: 'pengaturan', label: 'PENGATURAN', icon: <Settings size={17} />, category: 'output' },
-  { key: 'backup_restore', label: 'BACKUP & RESTORE DB', icon: <Database size={17} />, category: 'output' },
-  { key: 'google_sheets', label: 'GOOGLE SHEETS', icon: <FileSpreadsheet size={17} />, category: 'output' }
+  { key: 'backup_restore', label: 'BACKUP & RESTORE DB', icon: <Database size={17} />, category: 'output' }
 ];
 
 export const Sidebar: React.FC = () => {
@@ -95,6 +96,7 @@ export const Sidebar: React.FC = () => {
     setSelectedTpMapel,
     selectedKelas
   } = useApp();
+  const { prepareOfflineMode } = usePWA();
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [tpSubmenuExpanded, setTpSubmenuExpanded] = useState(true);
 
@@ -277,20 +279,23 @@ export const Sidebar: React.FC = () => {
         ))}
       </div>
 
-      {/* Footer Info & Tombol Instal Laptop */}
+      {/* Footer Info & Tombol Mode Offline Papua Pedalaman */}
       {!isSidebarCollapsed && (
         <div className="mt-auto p-3 m-2 rounded-xl bg-slate-950/60 border border-slate-800 text-[11px] text-slate-400 space-y-2">
           <button
-            onClick={() => setShowInstallModal(true)}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-md transition-all cursor-pointer"
+            onClick={() => {
+              void prepareOfflineMode(true);
+              setShowInstallModal(true);
+            }}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-slate-950 font-extrabold text-xs shadow-md transition-all cursor-pointer"
           >
-            <Laptop size={14} />
-            <span>Instal di Laptop (Offline)</span>
+            <WifiOff size={14} />
+            <span>Mode Offline (Papua)</span>
           </button>
           <div className="pt-1 border-t border-slate-800">
             <div className="font-semibold text-slate-300 truncate">{db.sekolah.namaSekolah || 'SD NEGERI BALIL'}</div>
             <div>Tahun Ajaran {db.sekolah.tahunPelajaran || '2026/2027'}</div>
-            <div className="text-[10px] text-emerald-400 font-mono mt-0.5">Kurikulum Merdeka v2.6</div>
+            <div className="text-[10px] text-emerald-400 font-mono mt-0.5">Kurikulum Merdeka v2.6 • Offline</div>
           </div>
         </div>
       )}
@@ -298,11 +303,14 @@ export const Sidebar: React.FC = () => {
       {isSidebarCollapsed && (
         <div className="mt-auto p-2 flex flex-col items-center gap-2 border-t border-slate-800">
           <button
-            onClick={() => setShowInstallModal(true)}
-            className="p-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
-            title="Instal di Laptop (Offline)"
+            onClick={() => {
+              void prepareOfflineMode(true);
+              setShowInstallModal(true);
+            }}
+            className="p-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer"
+            title="Mode Offline (Papua Pedalaman)"
           >
-            <Laptop size={16} />
+            <WifiOff size={16} />
           </button>
         </div>
       )}
@@ -397,11 +405,6 @@ const MenuItemButton: React.FC<{
             {item.key === 'cetak_rapor' && (
               <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-[9px] font-extrabold text-white tracking-wider">
                 SEM 1 &amp; 2
-              </span>
-            )}
-            {item.key === 'google_sheets' && (
-              <span className="px-1.5 py-0.2 rounded bg-emerald-500 text-[9px] font-extrabold text-white tracking-wider">
-                SHEETS
               </span>
             )}
           </span>

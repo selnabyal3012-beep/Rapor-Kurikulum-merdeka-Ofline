@@ -23,6 +23,8 @@ import {
   resolveLingkupMateriTitles,
   SCORE_INPUT_FIELDS,
   matchesCanonicalSubject,
+  matchesSemester,
+  normalizeSemesterKey,
   isAgamaSubjectName,
   isPancasilaSubjectName,
   isPjokSubjectName,
@@ -171,41 +173,85 @@ export function sanitizeDatabaseSubjectsAndScores(prevDb: DatabaseState): Databa
     return tp;
   });
 
-  // 4. Perbaiki tabrakan idNilai (N_..._Pendid_...) dan bersihkan Seni dan Budaya pada nilaiAkademik
+  // 4. Perbaiki tabrakan idNilai (N_..._Pendid_...), kanonisasi alias PKN/Mapel, dan gabungkan duplikat kosong agar nilai tidak tertimpa
+  const catalogPancasilaName =
+    normalizedMapels.find((m) => isPancasilaSubjectName(m.mataPelajaran))?.mataPelajaran ||
+    'Pendidikan Pancasila';
   const rawNilai = prevDb.nilaiAkademik || [];
-  const seenIds = new Set<string>();
-  const normalizedNilai = rawNilai.map((n) => {
-      let nextMapel = n.mataPelajaran;
-      const norm = normalizeSubjectKey(nextMapel);
-      if (norm.includes('seni') && norm.includes('budaya')) {
-        nextMapel = 'Seni Rupa';
-        changed = true;
-      }
+  const mergedByKey = new Map<string, AcademicScore>();
+  const orderedKeys: string[] = [];
 
-      const studentKey = n.idSiswa || n.nisn || n.namaSiswa || 'SISWA';
-      const canonicalId = buildUniqueScoreId(studentKey, nextMapel, n.semester);
-      const hasLegacyCollidingPrefix =
-        !n.idNilai ||
-        n.idNilai.startsWith('N_') ||
-        n.idNilai.startsWith('GS_N_') ||
-        seenIds.has(n.idNilai);
+  const scoreRichness = (rec: AcademicScore): number => {
+    let pts = 0;
+    if (rec.nilaiAkhir > 0) pts += 100;
+    if (hasKurikulumMerdekaInputs(rec)) pts += 50;
+    if ((rec.deskripsiRapor || '').trim()) pts += 10;
+    return pts;
+  };
 
-      let nextId = hasLegacyCollidingPrefix ? canonicalId : n.idNilai;
-      if (seenIds.has(nextId)) {
-        let suffix = 2;
-        while (seenIds.has(`${canonicalId}_${suffix}`)) {
-          suffix++;
-        }
-        nextId = `${canonicalId}_${suffix}`;
-      }
-      seenIds.add(nextId);
+  rawNilai.forEach((n) => {
+    let nextMapel = n.mataPelajaran;
+    const norm = normalizeSubjectKey(nextMapel);
+    if (norm.includes('seni') && norm.includes('budaya')) {
+      nextMapel = 'Seni Rupa';
+      changed = true;
+    } else if (!isAgamaSubjectName(nextMapel) && isPancasilaSubjectName(nextMapel) && nextMapel !== catalogPancasilaName) {
+      nextMapel = catalogPancasilaName;
+      changed = true;
+    }
 
-      if (nextId !== n.idNilai || nextMapel !== n.mataPelajaran) {
-        changed = true;
-        return { ...n, idNilai: nextId, mataPelajaran: nextMapel };
-      }
-      return n;
+    const studentKey = n.idSiswa || (!isPlaceholderNisn(n.nisn) ? n.nisn : n.namaSiswa) || 'SISWA';
+    const kelasKey = (n.kelas || '').trim();
+    const normSem = normalizeSemesterKey(n.semester) || n.semester || 'Ganjil';
+    const canonicalId = buildUniqueScoreId(studentKey, nextMapel, normSem);
+    const dedupeKey = `${studentKey}::${kelasKey}::${getCanonicalSubjectSlug(nextMapel)}::${normSem}`;
+
+    const candidate: AcademicScore =
+      !n.idNilai || n.idNilai.startsWith('N_') || n.idNilai.startsWith('GS_N_')
+        ? { ...n, idNilai: canonicalId, mataPelajaran: nextMapel }
+        : nextMapel !== n.mataPelajaran
+        ? { ...n, mataPelajaran: nextMapel }
+        : n;
+
+    if (candidate.idNilai !== n.idNilai || candidate.mataPelajaran !== n.mataPelajaran) {
+      changed = true;
+    }
+
+    const prevItem = mergedByKey.get(dedupeKey);
+    if (!prevItem) {
+      mergedByKey.set(dedupeKey, candidate);
+      orderedKeys.push(dedupeKey);
+      return;
+    }
+
+    changed = true;
+    // Pilih record yang lebih lengkap nilainya agar baris kosong tidak menimpa nilai yang sudah diisi
+    const prevScore = scoreRichness(prevItem);
+    const currScore = scoreRichness(candidate);
+    const primary = currScore >= prevScore ? candidate : prevItem;
+    const secondary = currScore >= prevScore ? prevItem : candidate;
+    mergedByKey.set(dedupeKey, {
+      ...secondary,
+      ...primary,
+      idNilai: primary.idNilai || secondary.idNilai,
+      tpScores: { ...(secondary.tpScores || {}), ...(primary.tpScores || {}) },
+      lmScores: { ...(secondary.lmScores || {}), ...(primary.lmScores || {}) }
     });
+  });
+
+  const seenIds = new Set<string>();
+  const normalizedNilai = orderedKeys.map((k) => {
+    const item = mergedByKey.get(k)!;
+    let nextId = item.idNilai || buildUniqueScoreId(item.idSiswa || item.nisn || item.namaSiswa || 'SISWA', item.mataPelajaran, item.semester);
+    if (seenIds.has(nextId)) {
+      let suffix = 2;
+      while (seenIds.has(`${nextId}_${suffix}`)) suffix++;
+      nextId = `${nextId}_${suffix}`;
+      changed = true;
+    }
+    seenIds.add(nextId);
+    return nextId !== item.idNilai ? { ...item, idNilai: nextId } : item;
+  });
   if (normalizedNilai.length !== rawNilai.length) changed = true;
 
   if (!changed) return prevDb;
@@ -243,6 +289,36 @@ export function matchesStudentScore(
     return true;
   }
   return false;
+}
+
+export function findBestMatchingScore(
+  nilaiList: AcademicScore[],
+  student: Pick<Student, 'idSiswa' | 'nisn' | 'namaSiswa'> & { kelas?: string },
+  mapelName: string,
+  semester: string,
+  preferKelas?: string
+): AcademicScore | undefined {
+  const candidates = nilaiList.filter(
+    (n) =>
+      matchesStudentScore(n, student) &&
+      matchesCanonicalSubject(n.mataPelajaran, mapelName) &&
+      matchesSemester(n.semester, semester)
+  );
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0];
+
+  const targetNorm = normalizeSubjectKey(mapelName);
+  const rank = (n: AcademicScore): number => {
+    let score = 0;
+    if (preferKelas && n.kelas === preferKelas) score += 1000;
+    if (n.nilaiAkhir > 0) score += 200;
+    if (hasKurikulumMerdekaInputs(n)) score += 100;
+    if ((n.deskripsiRapor || '').trim()) score += 20;
+    if (normalizeSubjectKey(n.mataPelajaran) === targetNorm) score += 10;
+    return score;
+  };
+
+  return candidates.slice().sort((a, b) => rank(b) - rank(a))[0];
 }
 
 export function matchesStudentRecord(
@@ -346,7 +422,8 @@ export function ensureUniqueStudentNisns(prevDb: DatabaseState): DatabaseState {
       if (singlePlaceholderStudent) {
         return { matched: singlePlaceholderStudent, drop: false };
       }
-      return { drop: true };
+      // Jangan pernah menghapus nilai/catatan siswa secara otomatis meskipun NISN belum diisi
+      return { drop: false };
     }
     return { drop: false };
   };
@@ -567,21 +644,52 @@ export function syncStudentRelations(
 
   // 3. DATA NILAI AKADEMIK & MATA PELAJARAN (SESUAI AGAMA SISWA)
   const nilaiList = [...prevDb.nilaiAkademik];
+  const isScoreOwnedByStudent = (n: AcademicScore): boolean =>
+    Boolean(
+      (n.idSiswa && n.idSiswa === student.idSiswa) ||
+        (!isPlaceholderNisn(n.nisn) &&
+          (n.nisn === effectivePrevNisn || n.nisn === previousNisn || n.nisn === targetNisn))
+    );
+
+  // Perbarui identitas siswa (idSiswa, nisn, namaSiswa) pada seluruh nilai miliknya tanpa menghapus riwayat kelas lain
+  for (let i = 0; i < nilaiList.length; i++) {
+    const n = nilaiList[i];
+    if (isScoreOwnedByStudent(n)) {
+      if (n.idSiswa !== student.idSiswa || n.nisn !== targetNisn || n.namaSiswa !== student.namaSiswa) {
+        nilaiList[i] = {
+          ...n,
+          idSiswa: student.idSiswa,
+          nisn: targetNisn,
+          namaSiswa: student.namaSiswa
+        };
+      }
+    }
+  }
+
   semesters.forEach((sem) => {
     prevDb.mataPelajaran.forEach((m) => {
-      // Cari nilai berdasarkan idSiswa atau NISN valid (jangan pernah cocokkan NISN placeholder '-')
-      const existingIdx = nilaiList.findIndex(
+      // Utamakan nilai di kelas aktif siswa; hanya fallback ke kelas sebelumnya jika belum ada di kelas baru
+      let existingIdx = nilaiList.findIndex(
         (n) =>
-          ((n.idSiswa && n.idSiswa === student.idSiswa) ||
-            (!isPlaceholderNisn(n.nisn) &&
-              (n.nisn === effectivePrevNisn || n.nisn === previousNisn || n.nisn === targetNisn))) &&
+          isScoreOwnedByStudent(n) &&
+          n.kelas === student.kelas &&
           matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
-          n.semester === sem
+          matchesSemester(n.semester, sem)
       );
+      if (existingIdx < 0 && prevStudent && prevStudent.kelas !== student.kelas) {
+        existingIdx = nilaiList.findIndex(
+          (n) =>
+            isScoreOwnedByStudent(n) &&
+            n.kelas === prevStudent.kelas &&
+            matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
+            matchesSemester(n.semester, sem)
+        );
+      }
 
       if (existingIdx >= 0) {
-        // Update informasi siswa jika berubah; jangan timpa atau buat nilai otomatis
+        // Update informasi siswa jika berubah; jangan timpa nilai atau deskripsi manual
         const existing = nilaiList[existingIdx];
+        const subjectKkm = m.kkm ?? existing.kkm ?? 75;
         const callName = formatStudentCallName(student.namaSiswa, student.bukuInduk?.namaPanggilan);
         if (hasKurikulumMerdekaInputs(existing)) {
           const matchedTps = getMatchedTpsForSubjectAndStudent(
@@ -602,7 +710,8 @@ export function syncStudentRelations(
             m.mataPelajaran,
             lmTitles,
             prevDb.kkmSettings,
-            callName
+            callName,
+            subjectKkm
           );
           const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
           nilaiList[existingIdx] = {
@@ -611,18 +720,23 @@ export function syncStudentRelations(
             nisn: targetNisn,
             namaSiswa: student.namaSiswa,
             kelas: student.kelas,
-            kkm: m.kkm ?? existing.kkm ?? 75,
+            kkm: subjectKkm,
             naSumatifTp: km.naSumatifTp,
             naSumatifLm: km.naSumatifLm,
             naSumatifSas: km.naSumatifSas,
             jumlahNilai: km.jumlahNilai,
             nilaiAkhir: finalNa,
-            predikat: getPredikatFromScore(finalNa, prevDb.kkmSettings?.kktpRanges),
-            capaianKompetensi: getCapaianFromScore(finalNa, prevDb.kkmSettings?.kktpRanges),
-            deskripsiRapor: km.deskripsiRapor || existing.deskripsiRapor,
-            deskripsiTercapai: km.deskripsiTercapai || existing.deskripsiTercapai,
-            deskripsiPerluPeningkatan:
-              km.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan
+            predikat: getPredikatFromScore(finalNa, prevDb.kkmSettings?.kktpRanges, subjectKkm, prevDb.kkmSettings),
+            capaianKompetensi: getCapaianFromScore(finalNa, prevDb.kkmSettings?.kktpRanges, subjectKkm, prevDb.kkmSettings),
+            deskripsiRapor: existing.isManualDescription
+              ? existing.deskripsiRapor
+              : km.deskripsiRapor || existing.deskripsiRapor,
+            deskripsiTercapai: existing.isManualDescription
+              ? existing.deskripsiTercapai
+              : km.deskripsiTercapai || existing.deskripsiTercapai,
+            deskripsiPerluPeningkatan: existing.isManualDescription
+              ? existing.deskripsiPerluPeningkatan
+              : km.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan
           };
           return;
         }
@@ -630,9 +744,8 @@ export function syncStudentRelations(
         const summary = calculateScoreSummaryFromFreeInputs(existing, SCORE_INPUT_FIELDS);
         const effectiveNA = summary.filledCount > 0 ? summary.nilaiAkhir : existing.nilaiAkhir;
         const hasScore = summary.filledCount > 0 || effectiveNA > 0;
-        const isAgama = m.mataPelajaran.toLowerCase().includes('agama');
         const tpDesc =
-          isAgama && hasScore
+          hasScore && !existing.isManualDescription
             ? generateReportDescriptionFromTP(
                 m.mataPelajaran,
                 student.kelas,
@@ -641,7 +754,8 @@ export function syncStudentRelations(
                 student.namaSiswa,
                 student.agama,
                 prevDb.kkmSettings,
-                student.bukuInduk?.namaPanggilan
+                student.bukuInduk?.namaPanggilan,
+                subjectKkm
               )
             : null;
 
@@ -651,19 +765,27 @@ export function syncStudentRelations(
           nisn: targetNisn,
           namaSiswa: student.namaSiswa,
           kelas: student.kelas,
-          kkm: m.kkm ?? existing.kkm ?? 75,
+          kkm: subjectKkm,
           jumlahNilai: summary.filledCount > 0 ? summary.jumlahNilai : (existing.jumlahNilai ?? 0),
-          deskripsiRapor: hasScore ? (tpDesc ? tpDesc.deskripsiRapor : existing.deskripsiRapor) : '',
-          deskripsiTercapai: hasScore
+          deskripsiRapor: existing.isManualDescription
+            ? existing.deskripsiRapor
+            : hasScore
+            ? (tpDesc ? tpDesc.deskripsiRapor : existing.deskripsiRapor)
+            : existing.deskripsiRapor || '',
+          deskripsiTercapai: existing.isManualDescription
+            ? existing.deskripsiTercapai
+            : hasScore
             ? tpDesc
               ? tpDesc.deskripsiTercapai || existing.deskripsiTercapai
               : existing.deskripsiTercapai
-            : '',
-          deskripsiPerluPeningkatan: hasScore
+            : existing.deskripsiTercapai || '',
+          deskripsiPerluPeningkatan: existing.isManualDescription
+            ? existing.deskripsiPerluPeningkatan
+            : hasScore
             ? tpDesc
               ? tpDesc.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan
               : existing.deskripsiPerluPeningkatan
-            : ''
+            : existing.deskripsiPerluPeningkatan || ''
         };
       }
     });

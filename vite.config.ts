@@ -17,9 +17,10 @@ export default defineConfig(() => {
           navigateFallback: 'index.html',
           suppressWarnings: true,
         },
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
+        includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
         manifest: {
           id: '/',
+          lang: 'id',
           name: 'Aplikasi Rapor Kurikulum Merdeka - SD Negeri Balil',
           short_name: 'Rapor Balil',
           description: 'Aplikasi Rapor Kurikulum Merdeka SD Negeri Balil Oksibil Papua Pegunungan. Bisa digunakan offline tanpa internet di komputer / laptop.',
@@ -72,9 +73,9 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'rapor-app-shell-cache',
-                networkTimeoutSeconds: 3,
+                networkTimeoutSeconds: 2,
                 expiration: {
-                  maxEntries: 150,
+                  maxEntries: 600,
                   maxAgeSeconds: 60 * 60 * 24 * 90,
                 },
                 cacheableResponse: {

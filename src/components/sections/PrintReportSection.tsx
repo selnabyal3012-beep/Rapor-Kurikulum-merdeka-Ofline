@@ -41,8 +41,22 @@ import { ReportSchoolIdentityPage } from '../common/ReportSchoolIdentityPage';
 import { ReportStudentIdentityPage } from '../common/ReportStudentIdentityPage';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { PrintTypographyControl } from '../common/PrintTypographyControl';
-import { generateReportDescriptionFromTP } from '../../utils/tpDescriptionHelper';
-import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import {
+  generateReportDescriptionFromTP,
+  getCapaianFromScore,
+  getPredikatFromScore,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
+  getMatchedTpsForSubjectAndStudent,
+  resolveLingkupMateriTitles,
+  formatStudentCallName,
+  hasLegacyGenericDescription
+} from '../../utils/tpDescriptionHelper';
+import {
+  matchesStudentScore,
+  matchesStudentRecord,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
 import { triggerSafePrint } from '../../utils/printHelper';
 import { ReportBottomSection } from '../print/ReportBottomSection';
 import {
@@ -50,6 +64,7 @@ import {
   ReportExtracurricularTable,
   splitAcademicScoresForPages
 } from '../print/ReportAcademicTables';
+import { WordFormattingRibbon, SubjectSortOrder } from '../print/WordFormattingRibbon';
 
 function getNextClass(current: ClassLevel): string {
   switch (current) {
@@ -125,6 +140,17 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     printTextBold,
     printTextItalic,
     printTextAlign,
+    printTextUnderline,
+    printTextUnderlineStyle,
+    printTextStrikethrough,
+    printScriptMode,
+    printTextCase,
+    printTextEffect,
+    printTextColor,
+    printHighlightColor,
+    printTextIndentPx,
+    printTableShading,
+    printBorderPreset,
     paperSize,
     setPaperSize,
     paperOrientation,
@@ -170,6 +196,19 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
   const [isTopControlsCollapsed, setIsTopControlsCollapsed] = useState<boolean>(true);
   const [isFullPaperWidth, setIsFullPaperWidth] = useState<boolean>(true);
   const [logoEditorModalOpen, setLogoEditorModalOpen] = useState<boolean>(false);
+  const [subjectSortOrder, setSubjectSortOrder] = useState<SubjectSortOrder>('default');
+  const [showFormattingMarks, setShowFormattingMarks] = useState<boolean>(false);
+  const [isFormatPainterActive, setIsFormatPainterActive] = useState<boolean>(false);
+  const formatPainterStyleRef = useRef<{
+    fontFamily: string;
+    fontSize: string;
+    fontWeight: string;
+    fontStyle: string;
+    textDecorationLine: string;
+    color: string;
+    backgroundColor: string;
+    textAlign: string;
+  } | null>(null);
   const paperStageRef = useRef<HTMLDivElement>(null);
   const [deskWidthPx, setDeskWidthPx] = useState<number>(0);
 
@@ -321,9 +360,9 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     }
   };
 
-  // Filter Mata Pelajaran berdasarkan kategori dan pilihan aktif untuk dicetak
+  // Filter Mata Pelajaran berdasarkan kategori, pilihan aktif, dan urutan Sort A-Z
   const filteredMataPelajaran = useMemo(() => {
-    return db.mataPelajaran.filter((m) => {
+    const base = db.mataPelajaran.filter((m) => {
       if (!printShowMapelPilihan && m.kelompok === 'Pilihan') {
         return false;
       }
@@ -339,7 +378,13 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
       }
       return true;
     });
-  }, [db.mataPelajaran, mapelCategoryFilter, activePilihanMapels, printShowMapelPilihan]);
+    if (subjectSortOrder === 'default') return base;
+    return [...base].sort((a, b) =>
+      subjectSortOrder === 'asc'
+        ? a.mataPelajaran.localeCompare(b.mataPelajaran, 'id')
+        : b.mataPelajaran.localeCompare(a.mataPelajaran, 'id')
+    );
+  }, [db.mataPelajaran, mapelCategoryFilter, activePilihanMapels, printShowMapelPilihan, subjectSortOrder]);
 
   // Sinkronkan filter nama siswa global ke target cetak rapor
   useEffect(() => {
@@ -429,12 +474,12 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
     if (!sampleStudent) return true;
     const semCheck: SemesterType = printSemesterScope === 'Gabungan' ? 'Ganjil' : printSemesterScope;
     const sampleScores = filteredMataPelajaran.map((m) => {
-      const sc = db.nilaiAkademik.find(
-        (n) =>
-          matchesStudentScore(n, sampleStudent) &&
-          n.mataPelajaran === m.mataPelajaran &&
-          n.kelas === selectedKelas &&
-          n.semester === semCheck
+      const sc = findBestMatchingScore(
+        db.nilaiAkademik,
+        sampleStudent,
+        m.mataPelajaran,
+        semCheck,
+        selectedKelas
       );
       const nilaiAkhir = sc ? sc.nilaiAkhir : 0;
       return {
@@ -568,23 +613,53 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
             line-height: ${printLineHeight};
             font-style: ${printTextItalic ? 'italic' : 'normal'};
             padding: 10px;
-            color: #111;
+            color: ${printTextColor || '#111'};
             background: #fff;
           }
           .report-typography-scope, .report-typography-scope * {
             font-family: ${reportFontCss} !important;
             line-height: ${printLineHeight};
+            color: ${printTextColor || '#000000'};
           }
           .report-typography-scope {
             font-size: ${printFontSize} !important;
           }
-          .report-desc-cell {
+          .report-desc-cell, .report-catatan-cell {
             text-align: ${printTextAlign};
             font-weight: ${printTextBold ? '700' : 'normal'};
+            text-decoration-line: ${
+              [printTextUnderline ? 'underline' : '', printTextStrikethrough ? 'line-through' : '']
+                .filter(Boolean)
+                .join(' ') || 'none'
+            };
+            text-decoration-style: ${printTextUnderlineStyle};
+            text-transform: ${printTextCase === 'sentence' ? 'none' : printTextCase};
+            padding-left: calc(7px + ${printTextIndentPx}px) !important;
+            background-color: ${printHighlightColor} !important;
+            text-shadow: ${
+              printTextEffect === 'shadow'
+                ? '0.6px 0.8px 1.2px rgba(15, 23, 42, 0.28)'
+                : printTextEffect === 'outline'
+                ? '0 0 0.6px rgba(15, 23, 42, 0.55)'
+                : 'none'
+            };
           }
           table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-          th, td { border: 1px solid #000; padding: 5px 7px; font-size: 1em; background: #ffffff; }
-          th { background: #ffffff; }
+          th, td {
+            border: ${
+              printBorderPreset === 'thick'
+                ? '1.5px solid #000'
+                : printBorderPreset === 'subtle'
+                ? '1px solid #64748b'
+                : printBorderPreset === 'none'
+                ? '0px solid transparent'
+                : '1px solid #000'
+            };
+            padding: 5px 7px;
+            font-size: 1em;
+            background: #ffffff;
+          }
+          thead tr, thead th, .report-shading-row > td { background: ${printTableShading || '#ffffff'} !important; }
           .center { text-align: center; }
           .print-page-break {
             page-break-after: always;
@@ -1489,6 +1564,85 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
         </>
       )}
 
+      {/* PITA TOMBOL FORMAT DOKUMEN (GAYA MS WORD HOME RIBBON) */}
+      <WordFormattingRibbon
+        subjectSortOrder={subjectSortOrder}
+        onToggleSortOrder={() => {
+          const next: SubjectSortOrder =
+            subjectSortOrder === 'default' ? 'asc' : subjectSortOrder === 'asc' ? 'desc' : 'default';
+          setSubjectSortOrder(next);
+          showSaveNotification(
+            next === 'asc'
+              ? 'Mata pelajaran diurutkan A → Z'
+              : next === 'desc'
+              ? 'Mata pelajaran diurutkan Z → A'
+              : 'Urutan mata pelajaran dikembalikan ke susunan kurikulum'
+          );
+        }}
+        showFormattingMarks={showFormattingMarks}
+        onToggleFormattingMarks={() => {
+          setShowFormattingMarks((prev) => {
+            const next = !prev;
+            showSaveNotification(
+              next
+                ? 'Tanda paragraf (¶) & garis batas kertas ditampilkan'
+                : 'Tanda paragraf (¶) disembunyikan'
+            );
+            return next;
+          });
+        }}
+        isFormatPainterActive={isFormatPainterActive}
+        onToggleFormatPainter={() => {
+          setIsFormatPainterActive((prev) => {
+            const next = !prev;
+            if (next) {
+              const deco = [
+                printTextUnderline ? 'underline' : '',
+                printTextStrikethrough ? 'line-through' : ''
+              ]
+                .filter(Boolean)
+                .join(' ');
+              formatPainterStyleRef.current = {
+                fontFamily: reportFontCss,
+                fontSize: printFontSize,
+                fontWeight: printTextBold ? '700' : 'normal',
+                fontStyle: printTextItalic ? 'italic' : 'normal',
+                textDecorationLine: deco || 'none',
+                color: printTextColor || '#000000',
+                backgroundColor: printHighlightColor || 'transparent',
+                textAlign: printTextAlign
+              };
+              showSaveNotification(
+                'Format Painter aktif — klik sel atau paragraf di lembar rapor untuk menerapkan format'
+              );
+            } else {
+              formatPainterStyleRef.current = null;
+            }
+            return next;
+          });
+        }}
+        onCopyStudentSummary={() => {
+          if (!currentStudent) return '';
+          const semLabel =
+            printSemesterScope === 'Gabungan' ? selectedSemester : printSemesterScope;
+          const lines = filteredMataPelajaran.map((m, idx) => {
+            const sc = findBestMatchingScore(
+              db.nilaiAkademik,
+              currentStudent,
+              m.mataPelajaran,
+              semLabel,
+              selectedKelas
+            );
+            return `${idx + 1}. ${m.mataPelajaran}: ${sc?.nilaiAkhir || '-'}`;
+          });
+          return [
+            `Nama: ${currentStudent.namaSiswa}`,
+            `Kelas: ${selectedKelas} | Semester: ${semLabel}`,
+            ...lines
+          ].join('\n');
+        }}
+      />
+
       {/* 3. PRINTABLE PAPER AREA (LIVE PREVIEW & TARGET CETAK RESMI) */}
       {!isPreviewMode ? (
         <div className="bg-white rounded-2xl p-8 text-center text-slate-600 border border-slate-200 shadow-xs no-print">
@@ -1832,7 +1986,31 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
           <div className="bg-white p-1 sm:p-2 print:bg-white print:p-0 print:border-none print:block flex flex-col xl:flex-row items-start justify-center gap-3">
             <div
               ref={paperStageRef}
-              className="printable-print-zone w-full xl:flex-1 min-w-0 overflow-x-auto space-y-6 print:space-y-0 print:overflow-visible print:block scroll-smooth pb-4 print:pb-0 bg-white"
+              onClick={(e) => {
+                if (!isFormatPainterActive || !formatPainterStyleRef.current) return;
+                const target = e.target as HTMLElement | null;
+                const cell = target?.closest('td, th, p, div');
+                if (cell instanceof HTMLElement && !cell.classList.contains('no-print')) {
+                  const snap = formatPainterStyleRef.current;
+                  cell.style.fontFamily = snap.fontFamily;
+                  cell.style.fontWeight = snap.fontWeight;
+                  cell.style.fontStyle = snap.fontStyle;
+                  cell.style.textDecorationLine = snap.textDecorationLine;
+                  cell.style.color = snap.color;
+                  if (snap.backgroundColor !== 'transparent') {
+                    cell.style.backgroundColor = snap.backgroundColor;
+                  }
+                  cell.style.textAlign = snap.textAlign;
+                  setIsFormatPainterActive(false);
+                  formatPainterStyleRef.current = null;
+                  showSaveNotification('Format Painter berhasil diterapkan ke bagian terpilih');
+                }
+              }}
+              className={`printable-print-zone report-script-${printScriptMode} ${
+                showFormattingMarks ? 'show-formatting-marks' : ''
+              } ${
+                isFormatPainterActive ? 'format-painter-active' : ''
+              } w-full xl:flex-1 min-w-0 overflow-x-auto space-y-6 print:space-y-0 print:overflow-visible print:block scroll-smooth pb-4 print:pb-0 bg-white`}
               style={{ ['--screen-paper-zoom' as string]: effectiveScreenZoom.toFixed(3) }}
             >
             {studentsToPrint.map((student, sIndex) => {
@@ -1938,15 +2116,63 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
 
                   // Nilai akademik siswa per semester
                   const studentScores = filteredMataPelajaran.map((m) => {
-                    const sc = db.nilaiAkademik.find(
-                      (n) =>
-                        matchesStudentScore(n, student) &&
-                        n.mataPelajaran === m.mataPelajaran &&
-                        n.kelas === selectedKelas &&
-                        n.semester === semItem
+                    const sc = findBestMatchingScore(
+                      db.nilaiAkademik,
+                      student,
+                      m.mataPelajaran,
+                      semItem,
+                      selectedKelas
                     );
 
-                    const nilaiAkhir = sc ? sc.nilaiAkhir : 0;
+                    const kkm = m.kkm ?? sc?.kkm ?? 75;
+                    const formatif = sc?.formatif;
+                    const nilaiPts = sc?.pts;
+                    const hasKm = Boolean(sc && hasKurikulumMerdekaInputs(sc));
+                    const matchedTps = getMatchedTpsForSubjectAndStudent(
+                      m.mataPelajaran,
+                      selectedKelas,
+                      db.tujuanPembelajaran,
+                      student.agama
+                    );
+                    const lmTitles = resolveLingkupMateriTitles(
+                      db.lingkupMateriTitles,
+                      selectedKelas,
+                      m.mataPelajaran,
+                      student.agama
+                    );
+                    const callName = formatStudentCallName(student.namaSiswa, student.bukuInduk?.namaPanggilan);
+                    const km = hasKm && sc
+                      ? calculateKurikulumMerdekaScores(
+                          sc,
+                          matchedTps,
+                          m.mataPelajaran,
+                          lmTitles,
+                          db.kkmSettings,
+                          callName,
+                          kkm
+                        )
+                      : null;
+                    const rawNilaiAkhir = sc ? sc.nilaiAkhir : 0;
+                    const nilaiAkhir = km && km.nilaiAkhir > 0 ? km.nilaiAkhir : rawNilaiAkhir;
+                    const livePredikat =
+                      nilaiAkhir > 0
+                        ? getPredikatFromScore(
+                            nilaiAkhir,
+                            db.kkmSettings?.kktpRanges,
+                            kkm,
+                            db.kkmSettings
+                          )
+                        : '-';
+                    const liveCapaian =
+                      nilaiAkhir > 0
+                        ? getCapaianFromScore(
+                            nilaiAkhir,
+                            db.kkmSettings?.kktpRanges,
+                            kkm,
+                            db.kkmSettings
+                          )
+                        : '-';
+
                     const tpResult =
                       nilaiAkhir > 0
                         ? generateReportDescriptionFromTP(
@@ -1955,42 +2181,47 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                             nilaiAkhir,
                             db.tujuanPembelajaran,
                             student.namaSiswa,
-                            student.agama
+                            student.agama,
+                            db.kkmSettings,
+                            student.bukuInduk?.namaPanggilan,
+                            kkm
                           )
                         : null;
 
-                    const deskripsiRapor =
-                      sc?.deskripsiRapor && sc.deskripsiRapor.trim() !== ''
-                        ? sc.deskripsiRapor
-                        : tpResult?.deskripsiRapor || '-';
+                    const isManual = Boolean(sc?.isManualDescription);
+                    const hasStaleDesc =
+                      !sc?.deskripsiRapor?.trim() ||
+                      hasLegacyGenericDescription(sc) ||
+                      (livePredikat !== 'Cukup' &&
+                        (sc.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+                          (sc.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+                      sc.predikat !== livePredikat ||
+                      sc.kkm !== kkm;
 
-                    const predikat =
-                      sc?.predikat ||
-                      (nilaiAkhir > 0
-                        ? nilaiAkhir >= 88
-                          ? 'Sangat Baik'
-                          : nilaiAkhir >= 78
-                          ? 'Baik'
-                          : nilaiAkhir >= 68
-                          ? 'Cukup'
-                          : 'Perlu Bimbingan'
-                        : '-');
+                    const deskripsiTercapai = isManual
+                      ? sc?.deskripsiTercapai || ''
+                      : km?.deskripsiTercapai ||
+                        (hasStaleDesc ? tpResult?.deskripsiTercapai : sc?.deskripsiTercapai) ||
+                        tpResult?.deskripsiTercapai ||
+                        '';
+                    const deskripsiPerluPeningkatan = isManual
+                      ? sc?.deskripsiPerluPeningkatan || ''
+                      : km?.deskripsiPerluPeningkatan ||
+                        (hasStaleDesc
+                          ? tpResult?.deskripsiPerluPeningkatan
+                          : sc?.deskripsiPerluPeningkatan) ||
+                        tpResult?.deskripsiPerluPeningkatan ||
+                        '';
+                    const deskripsiRapor = isManual
+                      ? sc?.deskripsiRapor?.trim() || tpResult?.deskripsiRapor || '-'
+                      : km?.deskripsiRapor ||
+                        (hasStaleDesc ? tpResult?.deskripsiRapor : sc?.deskripsiRapor) ||
+                        tpResult?.deskripsiRapor ||
+                        '-';
 
+                    const predikat = isManual && sc?.predikat ? sc.predikat : livePredikat;
                     const capaianKompetensi =
-                      sc?.capaianKompetensi ||
-                      (nilaiAkhir > 0
-                        ? nilaiAkhir >= 88
-                          ? 'Sangat Baik'
-                          : nilaiAkhir >= 78
-                          ? 'Baik'
-                          : nilaiAkhir >= 68
-                          ? 'Cukup'
-                          : 'Perlu Pendampingan'
-                        : '-');
-
-                    const kkm = sc?.kkm || m.kkm || 75;
-                    const formatif = sc?.formatif;
-                    const nilaiPts = sc?.pts;
+                      isManual && sc?.capaianKompetensi ? sc.capaianKompetensi : liveCapaian;
 
                     return {
                       mapel: m,
@@ -2002,8 +2233,8 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                         predikat,
                         capaianKompetensi,
                         deskripsiRapor,
-                        deskripsiTercapai: sc?.deskripsiTercapai || tpResult?.deskripsiTercapai || '',
-                        deskripsiPerluPeningkatan: sc?.deskripsiPerluPeningkatan || tpResult?.deskripsiPerluPeningkatan || ''
+                        deskripsiTercapai,
+                        deskripsiPerluPeningkatan
                       },
                       linkedTpKodes: tpResult?.linkedTpKodes || []
                     };
@@ -2182,251 +2413,253 @@ export const PrintReportSection: React.FC<PrintReportSectionProps> = ({ forcedSe
                         </div>
                       )}
 
-                      {/* HALAMAN CETAK RAPOR PTS (PENILAIAN TENGAH SEMESTER) */}
-                      {printMode === 'pts' && (
-                        <div id={semIdx === 0 ? 'print-hal-pts' : undefined} className="scroll-mt-20">
-                          <div
-                            className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
-                            style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="px-2 py-0.5 rounded bg-amber-700 text-white">PTS</span>
-                              <span>Laporan Penilaian Tengah Semester</span>
-                            </span>
-                          </div>
-                          <div
-                            className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''}`}
-                            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
-                          >
-                            {/* KOP RAPOR PTS RESMI */}
-                            <div className="print-kop-header pb-4 border-b-2 border-slate-900 mb-6 flex items-center justify-between gap-4">
-                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
-                                <LogoKabupaten
-                                  url={db.sekolah.logoKiriUrl}
-                                  size={68}
-                                  maxScale={145}
-                                  label="Logo Pemda Kab"
-                                />
-                              </div>
+                      {/* HALAMAN CETAK RAPOR PTS (PENILAIAN TENGAH SEMESTER - FORMAT 4 KOLOM KURIKULUM MERDEKA) */}
+                      {printMode === 'pts' && (() => {
+                        const ptsStudentScores = filteredMataPelajaran.map((mapel) => {
+                          const sc = findBestMatchingScore(
+                            db.nilaiAkademik,
+                            student,
+                            mapel.mataPelajaran,
+                            semItem,
+                            selectedKelas
+                          );
+                          const kkm = mapel.kkm ?? sc?.kkm ?? 75;
+                          const formatif = sc?.formatif;
+                          const ptsScore = sc?.pts;
+                          const ptsParts = [formatif, ptsScore].filter(
+                            (v): v is number => typeof v === 'number' && !Number.isNaN(v)
+                          );
+                          const hasKm = Boolean(sc && hasKurikulumMerdekaInputs(sc));
+                          const matchedTps = getMatchedTpsForSubjectAndStudent(
+                            mapel.mataPelajaran,
+                            selectedKelas,
+                            db.tujuanPembelajaran,
+                            student.agama
+                          );
+                          const lmTitles = resolveLingkupMateriTitles(
+                            db.lingkupMateriTitles,
+                            selectedKelas,
+                            mapel.mataPelajaran,
+                            student.agama
+                          );
+                          const callName = formatStudentCallName(
+                            student.namaSiswa,
+                            student.bukuInduk?.namaPanggilan
+                          );
+                          const km =
+                            hasKm && sc
+                              ? calculateKurikulumMerdekaScores(
+                                  sc,
+                                  matchedTps,
+                                  mapel.mataPelajaran,
+                                  lmTitles,
+                                  db.kkmSettings,
+                                  callName,
+                                  kkm
+                                )
+                              : null;
 
-                              <div className="flex-1 text-center min-w-0">
-                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                  {db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
-                                </div>
-                                <div className="uppercase tracking-widest text-xs font-bold text-slate-700">
-                                  {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
-                                </div>
-                                <h1 className="text-xl sm:text-2xl font-black tracking-wide text-slate-900 uppercase my-0.5">
-                                  {db.sekolah.namaSekolah}
-                                </h1>
-                                <p className="text-[11px] text-slate-600 leading-tight">
-                                  Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan}, Kab. {db.sekolah.kabupaten}, Prov. {db.sekolah.provinsi}
-                                </p>
-                                <p className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                  NPSN: {db.sekolah.npsn} | NSS: {db.sekolah.nss}
-                                </p>
-                              </div>
+                          const nilaiAkhir =
+                            ptsParts.length > 0
+                              ? Math.round(ptsParts.reduce((a, b) => a + b, 0) / ptsParts.length)
+                              : km && km.nilaiAkhir > 0
+                              ? km.nilaiAkhir
+                              : sc?.nilaiAkhir || 0;
 
-                              <div className="shrink-0 flex items-center justify-center min-w-[64px]">
-                                <LogoTutWuriHandayani
-                                  url={db.sekolah.logoKananUrl}
-                                  size={68}
-                                  maxScale={145}
-                                  label="Logo Tut Wuri Handayani"
-                                />
-                              </div>
-                            </div>
-
-                          <div className="text-center mb-6">
-                            <h2 className="text-xl sm:text-2xl font-black tracking-wider uppercase underline underline-offset-4 text-slate-950 font-serif">
-                              LAPORAN PENILAIAN TENGAH SEMESTER (PTS)
-                            </h2>
-                            <span className="text-xs font-bold text-slate-600 block mt-1 tracking-wider uppercase">
-                              KURIKULUM MERDEKA • SEMESTER {!isSem2 ? '1 (GANJIL)' : '2 (GENAP)'} • TP {db.sekolah.tahunPelajaran}
-                            </span>
-                          </div>
-
-                          {/* IDENTITAS SISWA PTS */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs pb-4 border-b border-slate-300 mb-5">
-                            <div className="space-y-1">
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">Nama Siswa</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-bold text-slate-900">{student.namaSiswa}</span>
-                              </div>
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">NISN / NIS</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-mono text-slate-800">
-                                  {student.nisn || '-'} / {student.nis || '-'}
-                                </span>
-                              </div>
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">Agama</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-medium text-slate-800">{student.agama || 'Kristen'}</span>
-                              </div>
-                            </div>
-
-                            <div className="space-y-1">
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">Kelas / Fase</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-bold text-slate-900">{selectedKelas} / Fase {selectedFase}</span>
-                              </div>
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">Semester</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-bold text-slate-900">
-                                  {!isSem2 ? '1 (Ganjil)' : '2 (Genap)'}
-                                </span>
-                              </div>
-                              <div className="flex">
-                                <span className="w-[9.5em] shrink-0 text-slate-600">Tahun Pelajaran</span>
-                                <span className="w-[1.1em] shrink-0">:</span>
-                                <span className="font-semibold text-slate-800">{db.sekolah.tahunPelajaran}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* TABEL NILAI PTS */}
-                          <div className="mb-6">
-                            {(() => {
-                              const ptsRows = filteredMataPelajaran.map((mapel) => {
-                                const sc = db.nilaiAkademik.find(
-                                  (n) =>
-                                    matchesStudentScore(n, student) &&
-                                    n.mataPelajaran === mapel.mataPelajaran &&
-                                    n.kelas === selectedKelas &&
-                                    n.semester === semItem
-                                );
-                                const kkm = sc?.kkm || mapel.kkm || 75;
-                                const formatif = sc?.formatif;
-                                const ptsScore = sc?.pts;
-                                const ptsParts = [formatif, ptsScore].filter(
-                                  (v): v is number => typeof v === 'number' && !Number.isNaN(v)
-                                );
-                                const nilaiAkhir =
-                                  ptsParts.length > 0
-                                    ? Math.round(ptsParts.reduce((a, b) => a + b, 0) / ptsParts.length)
-                                    : sc?.nilaiAkhir || 0;
-                                const capaianKompetensi =
-                                  nilaiAkhir > 0
-                                    ? nilaiAkhir >= 88
-                                      ? 'Sangat Baik'
-                                      : nilaiAkhir >= 78
-                                      ? 'Baik'
-                                      : nilaiAkhir >= 68
-                                      ? 'Cukup'
-                                      : 'Perlu Bimbingan'
-                                    : '-';
-                                const tpRes =
-                                  nilaiAkhir > 0
-                                    ? generateReportDescriptionFromTP(
-                                        mapel.mataPelajaran,
-                                        selectedKelas,
-                                        nilaiAkhir,
-                                        db.tujuanPembelajaran,
-                                        student.namaSiswa,
-                                        student.agama
-                                      )
-                                    : null;
-                                const deskripsi =
-                                  sc?.deskripsiTercapai?.trim()
-                                    ? sc.deskripsiTercapai
-                                    : tpRes?.deskripsiTercapai || tpRes?.deskripsiRapor || '-';
-                                return {
-                                  mapel,
-                                  kkm,
-                                  formatif,
-                                  ptsScore,
+                          const livePredikat =
+                            nilaiAkhir > 0
+                              ? getPredikatFromScore(
                                   nilaiAkhir,
-                                  capaianKompetensi,
-                                  deskripsi
-                                };
-                              });
-                              const totalPtsNilai = ptsRows.reduce((sum, r) => sum + r.nilaiAkhir, 0);
-                              const scoredPtsCount = ptsRows.filter((r) => r.nilaiAkhir > 0).length;
-                              const avgPtsNilai = scoredPtsCount > 0 ? (totalPtsNilai / scoredPtsCount).toFixed(2) : '0';
+                                  db.kkmSettings?.kktpRanges,
+                                  kkm,
+                                  db.kkmSettings
+                                )
+                              : '-';
+                          const liveCapaian =
+                            nilaiAkhir > 0
+                              ? getCapaianFromScore(
+                                  nilaiAkhir,
+                                  db.kkmSettings?.kktpRanges,
+                                  kkm,
+                                  db.kkmSettings
+                                )
+                              : '-';
+                          const tpRes =
+                            nilaiAkhir > 0
+                              ? generateReportDescriptionFromTP(
+                                  mapel.mataPelajaran,
+                                  selectedKelas,
+                                  nilaiAkhir,
+                                  db.tujuanPembelajaran,
+                                  student.namaSiswa,
+                                  student.agama,
+                                  db.kkmSettings,
+                                  student.bukuInduk?.namaPanggilan,
+                                  kkm
+                                )
+                              : null;
 
-                              return (
-                                <table className="w-full text-[11px] border-collapse border border-slate-900 bg-white">
-                                  <thead>
-                                    <tr className="bg-white text-slate-900">
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[2.8em]">No</th>
-                                      <th className="border border-slate-900 py-2 px-3 text-left min-w-[9em] w-[20%]">Mata Pelajaran</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[3.8em]">KKM</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[4.8em]">Formatif</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[4.5em]">PTS</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[4.8em] bg-white font-bold">Nilai Akhir</th>
-                                      <th className="border border-slate-900 py-2 px-2 text-center w-[7em]">Capaian Kompetensi</th>
-                                      <th className="border border-slate-900 py-2 px-3 text-left">Deskripsi Capaian Pembelajaran</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {ptsRows.map((row, mIdx) => (
-                                      <tr key={row.mapel.kode || row.mapel.mataPelajaran} className="bg-white">
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-bold text-slate-600">{mIdx + 1}</td>
-                                        <td className="border border-slate-900 py-2 px-3 font-semibold text-slate-900">{row.mapel.mataPelajaran}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-mono font-bold">{row.kkm}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-mono">{row.formatif ?? '-'}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-mono">{row.ptsScore ?? '-'}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-bold font-mono bg-white">{row.nilaiAkhir > 0 ? row.nilaiAkhir : '-'}</td>
-                                        <td className="border border-slate-900 py-2 px-2 text-center font-bold text-slate-800">{row.capaianKompetensi}</td>
-                                        <td className="border border-slate-900 py-2 px-3 text-slate-800 leading-snug">{row.deskripsi}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                  <tfoot>
-                                    <tr className="bg-white text-slate-950 font-bold border-t-2 border-slate-900">
-                                      <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider font-bold">
-                                        JUMLAH NILAI
-                                      </td>
-                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-white">
-                                        {totalPtsNilai}
-                                      </td>
-                                      <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-600 text-[10px]">
-                                        Total akumulasi capaian nilai tengah semester seluruh mata pelajaran
-                                      </td>
-                                    </tr>
-                                    <tr className="bg-white text-slate-950 font-bold border-t border-slate-900">
-                                      <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider font-bold">
-                                        RATA-RATA NILAI
-                                      </td>
-                                      <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm font-black bg-white text-slate-950">
-                                        {avgPtsNilai}
-                                      </td>
-                                      <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-600 text-[10px]">
-                                        Rata-rata perolehan nilai peserta didik (Skala 0 - 100)
-                                      </td>
-                                    </tr>
-                                  </tfoot>
-                                </table>
-                              );
-                            })()}
-                          </div>
+                          const isManual = Boolean(sc?.isManualDescription);
+                          const hasStaleDesc =
+                            !sc?.deskripsiRapor?.trim() ||
+                            hasLegacyGenericDescription(sc) ||
+                            (livePredikat !== 'Cukup' &&
+                              (sc.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+                                (sc.deskripsiTercapai || '')
+                                  .toLowerCase()
+                                  .includes('penguasaan yang cukup'))) ||
+                            sc.predikat !== livePredikat ||
+                            sc.kkm !== kkm ||
+                            (ptsParts.length > 0 && nilaiAkhir !== sc?.nilaiAkhir);
 
-                          {/* TANDA TANGAN RAPOR PTS */}
-                          <div className="signature-box grid grid-cols-2 gap-8 text-xs pt-4 border-t border-slate-300">
-                            <div className="text-center">
-                              <p className="text-slate-600 mb-1">Mengetahui,</p>
-                              <p className="font-bold text-slate-900 mb-14">Orang Tua / Wali Murid</p>
-                              <p className="font-bold text-slate-900 underline underline-offset-2">.....................................................</p>
+                          const deskripsiTercapai = isManual
+                            ? sc?.deskripsiTercapai || ''
+                            : ptsParts.length > 0
+                            ? tpRes?.deskripsiTercapai || ''
+                            : km?.deskripsiTercapai ||
+                              (hasStaleDesc ? tpRes?.deskripsiTercapai : sc?.deskripsiTercapai) ||
+                              tpRes?.deskripsiTercapai ||
+                              '';
+
+                          const deskripsiPerluPeningkatan = isManual
+                            ? sc?.deskripsiPerluPeningkatan || ''
+                            : ptsParts.length > 0
+                            ? tpRes?.deskripsiPerluPeningkatan || ''
+                            : km?.deskripsiPerluPeningkatan ||
+                              (hasStaleDesc
+                                ? tpRes?.deskripsiPerluPeningkatan
+                                : sc?.deskripsiPerluPeningkatan) ||
+                              tpRes?.deskripsiPerluPeningkatan ||
+                              '';
+
+                          const deskripsiRapor = isManual
+                            ? sc?.deskripsiRapor?.trim() || tpRes?.deskripsiRapor || '-'
+                            : ptsParts.length > 0
+                            ? tpRes?.deskripsiRapor || '-'
+                            : km?.deskripsiRapor ||
+                              (hasStaleDesc ? tpRes?.deskripsiRapor : sc?.deskripsiRapor) ||
+                              tpRes?.deskripsiRapor ||
+                              '-';
+
+                          return {
+                            mapel,
+                            score: {
+                              kkm,
+                              formatif,
+                              nilaiPts: ptsScore,
+                              nilaiAkhir,
+                              predikat: isManual && sc?.predikat ? sc.predikat : livePredikat,
+                              capaianKompetensi:
+                                isManual && sc?.capaianKompetensi ? sc.capaianKompetensi : liveCapaian,
+                              deskripsiRapor,
+                              deskripsiTercapai,
+                              deskripsiPerluPeningkatan
+                            },
+                            linkedTpKodes: tpRes?.linkedTpKodes || []
+                          };
+                        });
+
+                        const { hasPart2: ptsHasPart2 } = splitAcademicScoresForPages(ptsStudentScores);
+                        const ptsSemLabel = `Tengah Semester ${!isSem2 ? '1 (Ganjil)' : '2 (Genap)'}`;
+
+                        return (
+                          <div id={semIdx === 0 ? 'print-hal-pts' : undefined} className="scroll-mt-20 space-y-6 print:space-y-0">
+                            <div>
+                              <div
+                                className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                                style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded bg-amber-700 text-white">PTS</span>
+                                  <span>Laporan Hasil Belajar Tengah Semester (Bagian 1)</span>
+                                </span>
+                              </div>
+                              <div
+                                className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${!ptsHasPart2 && semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''}`}
+                                style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                              >
+                                <ReportAcademicHeaderAndScores
+                                  student={student}
+                                  sekolah={db.sekolah}
+                                  selectedKelas={selectedKelas}
+                                  selectedFase={selectedFase}
+                                  semester={semItem}
+                                  studentScores={ptsStudentScores}
+                                  pagePart={ptsHasPart2 ? 'part1' : 'all'}
+                                  reportTitle="LAPORAN HASIL BELAJAR TENGAH SEMESTER (PTS)"
+                                  semesterLabel={ptsSemLabel}
+                                />
+                                {!ptsHasPart2 && (
+                                  <>
+                                    {printShowEkskul && (
+                                      <div className="mt-4">
+                                        <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+                                      </div>
+                                    )}
+                                    <ReportBottomSection
+                                      semester={semItem}
+                                      student={student}
+                                      selectedKelas={selectedKelas}
+                                      sekolah={db.sekolah}
+                                      waliKelasGuru={waliKelasGuru}
+                                      catatanWaliKelas={studentNote}
+                                      kehadiran={studentAtt}
+                                      pengesahanOleh={pengesahanOleh}
+                                      hideKeputusan
+                                    />
+                                  </>
+                                )}
+                              </div>
                             </div>
 
-                            <div className="text-center">
-                              <p className="text-slate-600 mb-1">
-                                {db.sekolah.tempatRapor || db.sekolah.kabupaten || 'Balil'},{' '}
-                                {db.sekolah.tanggalRapor || '24 Maret 2027'}
-                              </p>
-                              <p className="font-bold text-slate-900 mb-14">Guru / Wali Kelas {selectedKelas}</p>
-                              <p className="font-bold text-slate-900 underline underline-offset-2">{waliKelasGuru.namaGuru}</p>
-                              <p className="text-[11px] text-slate-600 font-mono">NIP. {waliKelasGuru.nip}</p>
-                            </div>
+                            {ptsHasPart2 && (
+                              <div>
+                                <div
+                                  className="no-print mx-auto mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-slate-700 px-1"
+                                  style={{ maxWidth: displayedPaperWidthPx > 0 ? displayedPaperWidthPx : undefined }}
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="px-2 py-0.5 rounded bg-amber-700 text-white">PTS</span>
+                                    <span>Lanjutan Nilai PTS, Muatan Lokal &amp; Pengesahan</span>
+                                  </span>
+                                </div>
+                                <div
+                                  className={`report-typography-scope report-paper-sheet bg-white ${sheetOrientationClass} mx-auto shadow-2xs border border-slate-200 print:border-none print:shadow-none print:p-0 print:m-0 print:bg-white print:max-w-none print:w-full text-slate-900 print-page-break ${semIdx === semestersToRender.length - 1 ? 'print-last-sheet' : ''}`}
+                                  style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+                                >
+                                  <ReportAcademicHeaderAndScores
+                                    student={student}
+                                    sekolah={db.sekolah}
+                                    selectedKelas={selectedKelas}
+                                    selectedFase={selectedFase}
+                                    semester={semItem}
+                                    studentScores={ptsStudentScores}
+                                    pagePart="part2"
+                                    reportTitle="LAPORAN HASIL BELAJAR TENGAH SEMESTER (PTS)"
+                                    semesterLabel={ptsSemLabel}
+                                  />
+                                  {printShowEkskul && (
+                                    <div className="mt-4">
+                                      <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+                                    </div>
+                                  )}
+                                  <ReportBottomSection
+                                    semester={semItem}
+                                    student={student}
+                                    selectedKelas={selectedKelas}
+                                    sekolah={db.sekolah}
+                                    waliKelasGuru={waliKelasGuru}
+                                    catatanWaliKelas={studentNote}
+                                    kehadiran={studentAtt}
+                                    pengesahanOleh={pengesahanOleh}
+                                    hideKeputusan
+                                  />
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {/* HALAMAN P5 (PROJEK PENGUATAN PROFIL PELAJAR PANCASILA) */}
                       {(printMode === 'p5' || printMode === 'keduanya') && (

@@ -3,7 +3,6 @@ import {
   Download,
   HardDrive,
   WifiOff,
-  Wifi,
   CheckCircle2,
   X,
   Laptop,
@@ -30,7 +29,6 @@ interface InstallPcModalProps {
 export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose }) => {
   const { db, showSaveNotification } = useApp();
   const {
-    isOnline,
     isInstallable,
     isInstalled,
     isInIframe,
@@ -144,7 +142,7 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
                 Instal Aplikasi Rapor di Laptop / Komputer
               </h2>
               <p className="text-xs sm:text-sm text-blue-100 mt-1">
-                Gunakan aplikasi secara penuh baik saat <strong>ONLINE</strong> maupun <strong>OFFLINE</strong> (tanpa sambungan internet) di SD Negeri Balil.
+                Dirancang bekerja 100% dalam <strong>MODE OFFLINE</strong> (tanpa sambungan internet) untuk sekolah di Pedalaman Papua.
               </p>
             </div>
           </div>
@@ -152,17 +150,10 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
           {/* Status Bar */}
           <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2">
-              <span className="text-slate-300">Status Jaringan Laptop:</span>
-              {isOnline ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-400/30">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                  <Wifi size={13} /> ONLINE (Terhubung Internet)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 font-semibold border border-amber-400/30">
-                  <WifiOff size={13} /> OFFLINE (Bekerja Tanpa Internet)
-                </span>
-              )}
+              <span className="text-slate-300">Status Aplikasi:</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 font-semibold border border-amber-400/30">
+                <WifiOff size={13} /> MODE OFFLINE AKTIF (Tanpa Internet)
+              </span>
             </div>
 
             <div className="text-[11px] text-slate-300 flex items-center gap-1">
@@ -470,34 +461,15 @@ export const InstallPcModal: React.FC<InstallPcModalProps> = ({ isOpen, onClose 
                 <div className="space-y-3">
                   <div className="font-bold text-indigo-900 flex items-center gap-1.5">
                     <Laptop size={15} className="text-indigo-600" />
-                    <span>Cara Memasang di Laptop Rekan Guru Lain:</span>
+                    <span>Cara Memasang di Laptop Rekan Guru Lain (Tanpa Internet):</span>
                   </div>
                   <p className="text-slate-600 text-[11px] leading-relaxed">
-                    Anda dapat membagikan file <strong>Unduh Offline (.html)</strong> lewat Flashdisk/WhatsApp, atau kirimkan tautan aplikasi ini ke laptop rekan Anda:
+                    Bagikan file <strong>Unduh Offline (.html)</strong> lewat Flashdisk / USB atau kabel data ke laptop guru lain di sekolah pedalaman Papua.
                   </p>
-                  <div className="flex items-center gap-2 p-2 bg-white rounded-lg border border-slate-200">
-                    <span className="flex-1 font-mono text-[11px] text-slate-700 truncate select-all">
-                      {currentOrigin || '-'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (currentOrigin) {
-                          navigator.clipboard?.writeText(currentOrigin);
-                          setCopiedLink(true);
-                          setTimeout(() => setCopiedLink(false), 2500);
-                        }
-                      }}
-                      className="px-2.5 py-1 bg-indigo-600 text-white rounded-md text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
-                    >
-                      {copiedLink ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedLink ? 'Tersalin' : 'Salin Link'}</span>
-                    </button>
-                  </div>
-                  <div className="space-y-1.5 text-[11px] text-slate-700">
-                    <p><strong>Langkah 1:</strong> Buka link tersebut di Google Chrome atau Microsoft Edge laptop rekan guru.</p>
-                    <p><strong>Langkah 2:</strong> Klik tombol <strong>MODE OFFLINE / INSTAL</strong> di pojok kanan atas.</p>
-                    <p><strong>Langkah 3:</strong> Klik Instal di Laptop atau Unduh File Offline (.html). Aplikasi langsung siap dipakai offline!</p>
+                  <div className="space-y-1.5 text-[11px] text-slate-700 bg-white p-3 rounded-lg border border-slate-200">
+                    <p><strong>Langkah 1:</strong> Klik tombol <strong>UNDUH OFFLINE (.HTML)</strong> di atas untuk menyimpan 1 file lengkap.</p>
+                    <p><strong>Langkah 2:</strong> Salin file <code>.html</code> tersebut ke Flashdisk lalu pindahkan ke laptop rekan guru.</p>
+                    <p><strong>Langkah 3:</strong> Klik ganda file <code>.html</code> di laptop rekan guru — aplikasi rapor langsung berjalan 100% tanpa internet!</p>
                   </div>
                 </div>
               )}

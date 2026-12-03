@@ -826,7 +826,7 @@ RINGKASAN ALUR PENGGUNAAN:
                   <li>Buka menu <strong>BACKUP & RESTORE DB</strong> di bilah menu paling bawah.</li>
                   <li>Klik tombol <strong>"Unduh Cadangan Database (.JSON)"</strong>.</li>
                   <li>File berekstensi <code>.json</code> yang memuat seluruh nilai, data siswa, dan sekolah akan tersimpan di folder <em>Downloads</em> laptop Anda.</li>
-                  <li>Simpan file cadangan tersebut ke <strong>Flashdisk (USB)</strong> atau kirim ke WhatsApp / Google Drive sebagai arsip cadangan mingguan sekolah.</li>
+                  <li>Simpan file cadangan tersebut ke <strong>Flashdisk (USB)</strong> atau folder arsip lokal di laptop Anda sebagai cadangan mingguan sekolah tanpa perlu internet.</li>
                 </ol>
               </div>
             )

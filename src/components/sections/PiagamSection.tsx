@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Printer,
   Download,
@@ -19,7 +19,9 @@ import {
   CalendarDays,
   Stamp
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp, PAPER_SIZE_MAP } from '../../context/AppContext';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import { triggerSafePrint } from '../../utils/printHelper';
 import {
   LogoKabupaten,
   LogoTutWuriHandayani,
@@ -275,7 +277,10 @@ export const PiagamSection: React.FC = () => {
     setPrintTargetStudentId,
     updateSekolah,
     setActiveMenu,
-    showSaveNotification
+    showSaveNotification,
+    paperSize,
+    paperOrientation,
+    printFontSize
   } = appContext;
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -359,7 +364,10 @@ export const PiagamSection: React.FC = () => {
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  const landscapePxWidth = 297 * (96 / 25.4);
+  const piagamSpec = PAPER_SIZE_MAP[paperSize] || PAPER_SIZE_MAP.A4;
+  const piagamPageW = paperOrientation === 'portrait' ? piagamSpec.widthMm : piagamSpec.heightMm;
+  const piagamPageH = paperOrientation === 'portrait' ? piagamSpec.heightMm : piagamSpec.widthMm;
+  const landscapePxWidth = piagamPageW * (96 / 25.4);
   const fitZoom =
     stageWidthPx > 0
       ? Math.min(1.06, Math.max(0.36, (stageWidthPx - 20) / landscapePxWidth))
@@ -534,22 +542,59 @@ export const PiagamSection: React.FC = () => {
   };
 
   const handlePrint = () => {
-    window.print();
+    triggerSafePrint({
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
+  };
+
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () =>
+      [
+        titleText,
+        `${diberikanKepadaText}: ${displayedRecipientName || '-'}`,
+        `${sebagaiText}: ${displayedRankLabel}`,
+        `${verseLine1} ${verseLine2}`.trim()
+      ].join('\n'),
+    sortLabels: {
+      asc: 'Urutan penerima piagam A → Z',
+      desc: 'Urutan penerima piagam Z → A',
+      default: 'Urutan peringkat nilai tertinggi'
+    }
+  });
+
+  const navRankedStudents = useMemo(() => {
+    const withRank = rankedStudents.map((r, idx) => ({ ...r, rankNo: idx + 1 }));
+    if (wordBar.subjectSortOrder === 'default') return withRank;
+    return [...withRank].sort((a, b) => {
+      const cmp = a.student.namaSiswa.localeCompare(b.student.namaSiswa, 'id');
+      return wordBar.subjectSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [rankedStudents, wordBar.subjectSortOrder]);
+
+  const effectiveFontScale = Math.round(fontScale * ((parseFloat(printFontSize) || 11) / 11));
+
+  const handleSelectNavStudent = (studentId: string) => {
+    setSelectedStudentId(studentId);
+    setPrintTargetStudentId(studentId);
+    setCustomRecipientName('');
+    if (selectedPresetId === 'peringkat_otomatis') {
+      setCustomRankLabel('');
+    }
   };
 
   return (
     <div className="bg-[#00d8f0] min-h-[calc(100vh-5rem)] p-2 sm:p-3 rounded-xl print:bg-white print:p-0 space-y-2.5">
-      {/* Aturan Cetak A4 Landscape */}
+      {/* Aturan Cetak Dinamis */}
       <style>{`
         @media print {
           @page {
-            size: A4 landscape;
+            size: ${piagamPageW}mm ${piagamPageH}mm;
             margin: 5mm;
           }
           .piagam-printable-area {
             width: 100% !important;
             max-width: 100% !important;
-            min-height: 194mm !important;
+            min-height: ${Math.max(185, piagamPageH - 12)}mm !important;
             zoom: 1 !important;
             transform: none !important;
             box-shadow: none !important;
@@ -770,16 +815,33 @@ export const PiagamSection: React.FC = () => {
         )}
       </div>
 
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Piagam"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • Peringkat #${currentRankNumber}`}
+        students={navRankedStudents.map((r) => ({
+          id: r.student.idSiswa,
+          label: `#${r.rankNo} - ${r.student.namaSiswa} (${r.avg})`
+        }))}
+        selectedStudentId={currentStudent?.idSiswa || ''}
+        onSelectStudent={handleSelectNavStudent}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
       {/* AREA KERTAS PIAGAM PENUH (LEBAR PROPORSIONAL TANPA TERHALANG PANEL) */}
       <div
         ref={paperStageRef}
-        className="w-full overflow-x-auto pb-2 flex justify-center print:overflow-visible print:pb-0"
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`w-full overflow-x-auto pb-2 flex justify-center print:overflow-visible print:pb-0 ${wordBar.stageClasses} piagam-typography-scope`}
       >
         <div
-          className="w-[297mm] min-h-[202mm] bg-white relative shadow-[0_10px_28px_rgba(0,0,0,0.22)] mx-auto printable-area piagam-printable-area text-black overflow-visible shrink-0"
+          className="bg-white relative shadow-[0_10px_28px_rgba(0,0,0,0.22)] mx-auto printable-area piagam-printable-area text-black overflow-visible shrink-0"
           style={{
+            width: `${piagamPageW}mm`,
+            minHeight: `${Math.max(185, piagamPageH - 10)}mm`,
             fontFamily: certificateFont,
-            fontSize: `${fontScale}%`,
+            fontSize: `${effectiveFontScale}%`,
             zoom: fitZoom,
             WebkitPrintColorAdjust: 'exact',
             printColorAdjust: 'exact'
@@ -794,7 +856,7 @@ export const PiagamSection: React.FC = () => {
             <CertificateCornerOrnament position="bottom-right" />
 
             {/* Konten Utama Piagam */}
-            <div className="relative z-20 px-[58px] pt-[38px] pb-[28px] min-h-[202mm] flex flex-col justify-between">
+              <div className="relative z-20 px-[58px] pt-[38px] pb-[28px] min-h-[202mm] flex flex-col justify-between">
               {/* HEADER KOP + LOGO SIMETRIS KIRI & KANAN */}
               <div className="px-6">
                 <div className="grid grid-cols-[88px_1fr_88px] items-center gap-4 pb-2.5">
@@ -814,7 +876,7 @@ export const PiagamSection: React.FC = () => {
                   {/* Baris Teks Kop Tengah */}
                   <div className="text-center min-w-0">
                     {isProtected ? (
-                      <div className="text-[17px] font-bold uppercase tracking-wide text-black leading-tight">
+                      <div className="piagam-text-node piagam-body-text text-[17px] font-bold uppercase tracking-wide text-black leading-tight">
                         {kopLine1}
                       </div>
                     ) : (
@@ -822,12 +884,12 @@ export const PiagamSection: React.FC = () => {
                         type="text"
                         value={kopLine1}
                         onChange={(e) => setKopLine1(e.target.value)}
-                        className="w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                        className="piagam-text-node piagam-body-text w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
                       />
                     )}
 
                     {isProtected ? (
-                      <div className="text-[17px] font-bold uppercase tracking-wide text-black leading-tight mt-1">
+                      <div className="piagam-text-node piagam-body-text text-[17px] font-bold uppercase tracking-wide text-black leading-tight mt-1">
                         {kopLine2}
                       </div>
                     ) : (
@@ -835,12 +897,12 @@ export const PiagamSection: React.FC = () => {
                         type="text"
                         value={kopLine2}
                         onChange={(e) => setKopLine2(e.target.value)}
-                        className="w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                        className="piagam-text-node piagam-body-text w-full text-center text-[17px] font-bold uppercase tracking-wide text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
                       />
                     )}
 
                     {isProtected ? (
-                      <div className="text-[12.5px] italic font-semibold text-slate-800 leading-snug mt-1.5">
+                      <div className="piagam-text-node piagam-body-text text-[12.5px] italic font-semibold text-slate-800 leading-snug mt-1.5">
                         {kopTlp}
                       </div>
                     ) : (
@@ -848,7 +910,7 @@ export const PiagamSection: React.FC = () => {
                         type="text"
                         value={kopTlp}
                         onChange={(e) => setKopTlp(e.target.value)}
-                        className="w-4/5 mx-auto block text-center text-[12.5px] italic font-semibold text-slate-800 bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1.5 focus:outline-none"
+                        className="piagam-text-node piagam-body-text w-4/5 mx-auto block text-center text-[12.5px] italic font-semibold text-slate-800 bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1.5 focus:outline-none"
                       />
                     )}
                   </div>
@@ -878,7 +940,7 @@ export const PiagamSection: React.FC = () => {
                 {/* Judul Kaligrafi "Piagam Penghargaan" */}
                 {isProtected ? (
                   <h1
-                    className="text-[38px] sm:text-[46px] text-[#0066ff] leading-tight tracking-wide font-normal"
+                    className="piagam-text-node text-[38px] sm:text-[46px] text-[#0066ff] leading-tight tracking-wide font-normal"
                     style={{
                       fontFamily: '"UnifrakturMaguntia", "Old English Text MT", "EB Garamond", Georgia, serif'
                     }}
@@ -890,7 +952,7 @@ export const PiagamSection: React.FC = () => {
                     type="text"
                     value={titleText}
                     onChange={(e) => setTitleText(e.target.value)}
-                    className="w-full max-w-xl text-center text-[36px] sm:text-[42px] text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-3 py-0.5 focus:outline-none"
+                    className="piagam-text-node w-full max-w-xl text-center text-[36px] sm:text-[42px] text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-3 py-0.5 focus:outline-none"
                     style={{
                       fontFamily: '"UnifrakturMaguntia", "Old English Text MT", "EB Garamond", Georgia, serif'
                     }}
@@ -899,7 +961,7 @@ export const PiagamSection: React.FC = () => {
 
                 {/* "Diberikan Kepada" */}
                 {isProtected ? (
-                  <p className="text-[14px] sm:text-[15px] font-bold text-black mt-1">
+                  <p className="piagam-text-node piagam-body-text text-[14px] sm:text-[15px] font-bold text-black mt-1">
                     {diberikanKepadaText}
                   </p>
                 ) : (
@@ -907,14 +969,14 @@ export const PiagamSection: React.FC = () => {
                     type="text"
                     value={diberikanKepadaText}
                     onChange={(e) => setDiberikanKepadaText(e.target.value)}
-                    className="text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                    className="piagam-text-node piagam-body-text text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
                   />
                 )}
 
                 {/* Nama Siswa Penerima */}
                 <div className="my-2.5 min-h-[42px] flex flex-col items-center justify-center">
                   {isProtected ? (
-                    <div className="text-[22px] sm:text-[27px] font-extrabold uppercase tracking-wider text-slate-950 border-b-2 border-slate-800/80 px-8 pb-0.5">
+                    <div className="piagam-text-node piagam-body-text text-[22px] sm:text-[27px] font-extrabold uppercase tracking-wider text-slate-950 border-b-2 border-slate-800/80 px-8 pb-0.5">
                       {displayedRecipientName || '—'}
                     </div>
                   ) : (
@@ -923,12 +985,12 @@ export const PiagamSection: React.FC = () => {
                       value={customRecipientName || displayedRecipientName}
                       onChange={(e) => setCustomRecipientName(e.target.value)}
                       placeholder="Nama Lengkap Siswa"
-                      className="text-center text-[22px] sm:text-[26px] font-extrabold uppercase tracking-wider text-slate-950 bg-amber-50/70 border border-dashed border-sky-500 rounded px-6 py-0.5 focus:outline-none"
+                      className="piagam-text-node piagam-body-text text-center text-[22px] sm:text-[26px] font-extrabold uppercase tracking-wider text-slate-950 bg-amber-50/70 border border-dashed border-sky-500 rounded px-6 py-0.5 focus:outline-none"
                     />
                   )}
 
                   {showStudentSubInfo && currentStudent && (
-                    <div className="text-[11px] font-semibold text-slate-600 mt-1 tracking-wide">
+                    <div className="piagam-text-node piagam-body-text text-[11px] font-semibold text-slate-600 mt-1 tracking-wide">
                       NISN: {currentStudent.nisn || '-'} • Kelas {selectedKelas} • Semester {selectedSemester} ({db.sekolah.tahunPelajaran})
                     </div>
                   )}
@@ -936,7 +998,7 @@ export const PiagamSection: React.FC = () => {
 
                 {/* "Sebagai" */}
                 {isProtected ? (
-                  <p className="text-[14px] sm:text-[15px] font-bold text-black mt-1">
+                  <p className="piagam-text-node piagam-body-text text-[14px] sm:text-[15px] font-bold text-black mt-1">
                     {sebagaiText}
                   </p>
                 ) : (
@@ -944,13 +1006,13 @@ export const PiagamSection: React.FC = () => {
                     type="text"
                     value={sebagaiText}
                     onChange={(e) => setSebagaiText(e.target.value)}
-                    className="text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
+                    className="piagam-text-node piagam-body-text text-center text-[14px] sm:text-[15px] font-bold text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 mt-1 focus:outline-none"
                   />
                 )}
 
                 {/* "Peringkat Pertama" */}
                 {isProtected ? (
-                  <div className="text-[24px] sm:text-[30px] font-extrabold text-[#0066ff] tracking-tight leading-tight mt-1">
+                  <div className="piagam-text-node piagam-body-text text-[24px] sm:text-[30px] font-extrabold text-[#0066ff] tracking-tight leading-tight mt-1">
                     {displayedRankLabel}
                   </div>
                 ) : (
@@ -958,7 +1020,7 @@ export const PiagamSection: React.FC = () => {
                     type="text"
                     value={customRankLabel || displayedRankLabel}
                     onChange={(e) => setCustomRankLabel(e.target.value)}
-                    className="text-center text-[24px] sm:text-[28px] font-extrabold text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-4 py-0.5 mt-1 focus:outline-none"
+                    className="piagam-text-node piagam-body-text text-center text-[24px] sm:text-[28px] font-extrabold text-[#0066ff] bg-amber-50/70 border border-dashed border-sky-500 rounded px-4 py-0.5 mt-1 focus:outline-none"
                   />
                 )}
 
@@ -966,10 +1028,10 @@ export const PiagamSection: React.FC = () => {
                 <div className="mt-5 space-y-0.5 max-w-2xl w-full">
                   {isProtected ? (
                     <>
-                      <p className="text-[14px] sm:text-[16px] text-black leading-snug">
+                      <p className="piagam-text-node piagam-body-text text-[14px] sm:text-[16px] text-black leading-snug">
                         {verseLine1}
                       </p>
-                      <p className="text-[14px] sm:text-[16px] text-black leading-snug">
+                      <p className="piagam-text-node piagam-body-text text-[14px] sm:text-[16px] text-black leading-snug">
                         {verseLine2}
                       </p>
                     </>
@@ -979,13 +1041,13 @@ export const PiagamSection: React.FC = () => {
                         type="text"
                         value={verseLine1}
                         onChange={(e) => setVerseLine1(e.target.value)}
-                        className="w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                        className="piagam-text-node piagam-body-text w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
                       />
                       <input
                         type="text"
                         value={verseLine2}
                         onChange={(e) => setVerseLine2(e.target.value)}
-                        className="w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
+                        className="piagam-text-node piagam-body-text w-full text-center text-[14px] sm:text-[15px] text-black bg-amber-50/70 border border-dashed border-sky-500 rounded px-2 py-0.5 focus:outline-none"
                       />
                     </>
                   )}
@@ -995,7 +1057,7 @@ export const PiagamSection: React.FC = () => {
               {/* FOOTER: TANDA TANGAN KIRI, TROFI TENGAH, WALI KELAS KANAN */}
               <div className="grid grid-cols-3 items-end gap-4 px-4 sm:px-10 pt-2">
                 {/* Kiri: Mengetahui / Pengesahan */}
-                <div className="text-left text-[13px] sm:text-[14px] text-black leading-snug pl-2 sm:pl-6">
+                <div className="piagam-text-node text-left text-[13px] sm:text-[14px] text-black leading-snug pl-2 sm:pl-6">
                   <div>Mengetahui</div>
                   <div>{pengesahanOleh || 'Kepala Sekolah'}</div>
                   <div className="h-14 sm:h-16" />
@@ -1011,7 +1073,7 @@ export const PiagamSection: React.FC = () => {
                 </div>
 
                 {/* Kanan: Tempat Tanggal + Wali Kelas */}
-                <div className="text-left text-[13px] sm:text-[14px] text-black leading-snug pl-6 sm:pl-14">
+                <div className="piagam-text-node text-left text-[13px] sm:text-[14px] text-black leading-snug pl-6 sm:pl-14">
                   <div className="min-h-[20px]">
                     {tempatTanggalInput.trim() !== '' ? tempatTanggalInput : '\u00A0'}
                   </div>

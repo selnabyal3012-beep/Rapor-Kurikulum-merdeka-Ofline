@@ -86,11 +86,11 @@ export const P5StagesSection: React.FC = () => {
       if (result.success) {
         showSaveNotification(result.message);
       } else {
-        alert(result.message);
+        showSaveNotification(result.message);
       }
     } catch (e: any) {
       console.error(e);
-      alert('Gagal mengimpor file tahapan P5: ' + (e?.message || 'Format tidak sesuai'));
+      showSaveNotification('Gagal mengimpor file tahapan P5: ' + (e?.message || 'Format tidak sesuai'));
     }
   };
 

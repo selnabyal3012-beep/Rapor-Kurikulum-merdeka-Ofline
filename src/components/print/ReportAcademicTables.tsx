@@ -80,6 +80,8 @@ interface ReportAcademicHeaderAndScoresProps {
   semester: SemesterType;
   studentScores: AcademicScoreRowItem[];
   pagePart?: 'all' | 'part1' | 'part2';
+  reportTitle?: string;
+  semesterLabel?: string;
 }
 
 export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScoresProps> = ({
@@ -89,7 +91,9 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
   selectedFase,
   semester,
   studentScores,
-  pagePart = 'all'
+  pagePart = 'all',
+  reportTitle = 'LAPORAN HASIL BELAJAR',
+  semesterLabel
 }) => {
   const isSem2 = semester === 'Genap' || semester === '2';
   const cleanNisn =
@@ -113,14 +117,14 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
     const mapelTitle = getNamaPelajaranAgama(item.mapel.mataPelajaran, student.agama);
     const hasScore = item.score.nilaiAkhir > 0;
 
-    let topDesc = item.score.deskripsiTercapai?.trim() || '';
-    let bottomDesc = item.score.deskripsiPerluPeningkatan?.trim() || '';
+    let topDesc = item.score.deskripsiTercapai?.trim().replace(/^\d+\.\s+/, '') || '';
+    let bottomDesc = item.score.deskripsiPerluPeningkatan?.trim().replace(/^\d+\.\s+/, '') || '';
 
     if (!topDesc && item.score.deskripsiRapor && item.score.deskripsiRapor.trim() !== '-') {
       const parts = item.score.deskripsiRapor.split(/\n+|\.\s+(?=Perlu)/i);
-      topDesc = parts[0]?.trim() || '';
+      topDesc = parts[0]?.trim().replace(/^\d+\.\s+/, '') || '';
       if (!bottomDesc && parts.length > 1) {
-        bottomDesc = parts.slice(1).join(' ').trim();
+        bottomDesc = parts.slice(1).join(' ').trim().replace(/^\d+\.\s+/, '');
       }
     }
 
@@ -146,13 +150,21 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
           >
             {hasScore ? item.score.nilaiAkhir : ''}
           </td>
-          <td className="report-desc-cell border border-black py-1.5 px-2.5 align-top leading-snug text-black min-h-[26px]">
+          <td
+            className={`report-desc-cell ${
+              topDesc ? 'report-has-text' : ''
+            } border border-black py-1.5 px-2.5 align-top leading-snug text-black min-h-[26px]`}
+          >
             {topDesc || <span className="inline-block h-4" />}
           </td>
         </tr>
         {/* Sub-baris 2: Kompetensi yang Perlu Peningkatan */}
         <tr className="bg-white">
-          <td className="report-desc-cell border border-black py-1.5 px-2.5 align-top leading-snug text-black min-h-[26px]">
+          <td
+            className={`report-desc-cell ${
+              bottomDesc ? 'report-has-text' : ''
+            } border border-black py-1.5 px-2.5 align-top leading-snug text-black min-h-[26px]`}
+          >
             {bottomDesc || <span className="inline-block h-4" />}
           </td>
         </tr>
@@ -182,7 +194,7 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
         <>
           <div className="text-center mb-4">
             <h2 className="text-sm sm:text-base font-bold tracking-wide uppercase text-black">
-              LAPORAN HASIL BELAJAR
+              {reportTitle}
             </h2>
           </div>
 
@@ -232,7 +244,7 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
                 <span className="w-[9.2em] shrink-0">Semester</span>
                 <span className="w-[1.1em] text-center shrink-0">:</span>
                 <span className="font-normal text-black flex-1">
-                  {!isSem2 ? '1 (Ganjil)' : '2 (Genap)'}
+                  {semesterLabel || (!isSem2 ? '1 (Ganjil)' : '2 (Genap)')}
                 </span>
               </div>
               <div className="flex">
@@ -264,7 +276,7 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
 
                   {part1Seni.length > 0 && (
                     <>
-                      <tr className="bg-white">
+                      <tr className="report-shading-row bg-white">
                         <td className="border border-black py-1 px-1.5 text-center font-bold">
                           {part1Main.length + 1}
                         </td>
@@ -297,7 +309,7 @@ export const ReportAcademicHeaderAndScores: React.FC<ReportAcademicHeaderAndScor
 
                   {mulokScores.length > 0 && (
                     <>
-                      <tr className="bg-white">
+                      <tr className="report-shading-row bg-white">
                         <td className="border border-black py-1 px-1.5 text-center font-bold">
                           {startNoPart2 +
                             (part1Seni.length + part2Seni.length > 0 ? 1 : 0) +

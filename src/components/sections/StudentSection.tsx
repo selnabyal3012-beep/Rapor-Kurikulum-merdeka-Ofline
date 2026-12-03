@@ -211,9 +211,15 @@ export const StudentSection: React.FC = () => {
       );
 
   const [draftRows, setDraftRows] = useState<SpreadsheetDraftRow[]>([]);
+  const draftRowsRef = useRef<SpreadsheetDraftRow[]>([]);
+  draftRowsRef.current = draftRows;
+  const dirtyRowIndicesRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     const nextRows: SpreadsheetDraftRow[] = Array.from({ length: targetRowCount }, (_, idx) => {
+      if (dirtyRowIndicesRef.current.has(idx) && draftRowsRef.current[idx]) {
+        return draftRowsRef.current[idx];
+      }
       const student = filteredStudents[idx];
       return student ? studentToDraftRow(student, idx) : emptyDraftRow(idx);
     });
@@ -283,6 +289,37 @@ export const StudentSection: React.FC = () => {
     };
   };
 
+  const buildStudentRef = useRef(buildStudentFromDraft);
+  buildStudentRef.current = buildStudentFromDraft;
+  const saveBatchRef = useRef(saveSiswaBatch);
+  saveBatchRef.current = saveSiswaBatch;
+
+  const flushDirtyRows = () => {
+    if (dirtyRowIndicesRef.current.size === 0) return;
+    const indices = Array.from(dirtyRowIndicesRef.current);
+    dirtyRowIndicesRef.current.clear();
+    const toCommit: Student[] = [];
+    indices.forEach((idx) => {
+      const row = draftRowsRef.current[idx];
+      if (!row || !row.namaSiswa.trim()) return;
+      const st = buildStudentRef.current(row);
+      if (st) toCommit.push(st);
+    });
+    if (toCommit.length > 0) {
+      saveBatchRef.current(toCommit);
+    }
+  };
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushDirtyRows);
+    window.addEventListener('beforeunload', flushDirtyRows);
+    return () => {
+      window.removeEventListener('pagehide', flushDirtyRows);
+      window.removeEventListener('beforeunload', flushDirtyRows);
+      flushDirtyRows();
+    };
+  }, []);
+
   const handleDraftCellChange = (
     rowIndex: number,
     field: keyof SpreadsheetDraftRow,
@@ -300,6 +337,7 @@ export const StudentSection: React.FC = () => {
       next[rowIndex] = updated;
 
       if (commitImmediately && updated.namaSiswa.trim()) {
+        dirtyRowIndicesRef.current.delete(rowIndex);
         const studentObj = buildStudentFromDraft(updated);
         if (studentObj) {
           const existing = updated.existingId
@@ -307,6 +345,8 @@ export const StudentSection: React.FC = () => {
             : undefined;
           saveSiswa(studentObj, existing?.nisn);
         }
+      } else {
+        dirtyRowIndicesRef.current.add(rowIndex);
       }
       return next;
     });
@@ -314,6 +354,7 @@ export const StudentSection: React.FC = () => {
 
   const handleRowBlurCommit = (rowIndex: number) => {
     const row = draftRows[rowIndex];
+    dirtyRowIndicesRef.current.delete(rowIndex);
     if (!row || !row.namaSiswa.trim()) return;
     const studentObj = buildStudentFromDraft(row);
     if (!studentObj) return;
@@ -322,6 +363,7 @@ export const StudentSection: React.FC = () => {
   };
 
   const handleSaveAllSpreadsheet = () => {
+    dirtyRowIndicesRef.current.clear();
     const rowsToSave = draftRows
       .map((r) => buildStudentFromDraft(r))
       .filter((s): s is Student => s !== null);

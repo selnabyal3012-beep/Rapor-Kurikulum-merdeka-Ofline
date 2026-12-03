@@ -20,6 +20,7 @@ interface ReportBottomSectionProps {
   keputusan?: StudentDecision;
   onEditKeputusan?: () => void;
   pengesahanOleh?: string;
+  hideKeputusan?: boolean;
 }
 
 const getNextClassText = (k: ClassLevel): string => {
@@ -70,9 +71,10 @@ export const ReportBottomSection: React.FC<ReportBottomSectionProps> = ({
   kehadiran,
   keputusan,
   onEditKeputusan,
-  pengesahanOleh = 'Kepala Sekolah'
+  pengesahanOleh = 'Kepala Sekolah',
+  hideKeputusan = false
 }) => {
-  const isSemester2 = semester === 'Genap' || semester === '2';
+  const isSemester2 = !hideKeputusan && (semester === 'Genap' || semester === '2');
 
   const formatDays = (val: number) => (val > 0 ? `${val} hari` : '   hari');
 
@@ -244,7 +246,7 @@ export const ReportBottomSection: React.FC<ReportBottomSectionProps> = ({
           </thead>
           <tbody>
             <tr>
-              <td className="border border-black p-2.5 text-xs leading-relaxed text-black">
+              <td className="report-catatan-cell report-has-text border border-black p-2.5 text-xs leading-relaxed text-black">
                 {catatanWaliKelas}
               </td>
             </tr>

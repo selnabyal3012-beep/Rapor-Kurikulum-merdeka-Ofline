@@ -21,8 +21,23 @@ import { ReportCoverPage } from '../common/ReportCoverPage';
 import { ReportSchoolIdentityPage } from '../common/ReportSchoolIdentityPage';
 import { ReportStudentIdentityPage } from '../common/ReportStudentIdentityPage';
 import { getFaseFromKelas, PaperSize } from '../../types';
-import { generateReportDescriptionFromTP, matchesCanonicalSubject } from '../../utils/tpDescriptionHelper';
-import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import {
+  generateReportDescriptionFromTP,
+  getCapaianFromScore,
+  getPredikatFromScore,
+  matchesCanonicalSubject,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
+  getMatchedTpsForSubjectAndStudent,
+  resolveLingkupMateriTitles,
+  formatStudentCallName,
+  hasLegacyGenericDescription
+} from '../../utils/tpDescriptionHelper';
+import {
+  matchesStudentScore,
+  matchesStudentRecord,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
 import { triggerSafePrint } from '../../utils/printHelper';
 import { AVAILABLE_FONTS, AVAILABLE_SIZES } from '../common/PrintTypographyControl';
 import { ReportBottomSection } from '../print/ReportBottomSection';
@@ -136,14 +151,51 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   const studentScores = db.mataPelajaran
     .filter((m) => (printShowMapelPilihan ? true : m.kelompok !== 'Pilihan'))
     .map((m) => {
-    const sc = db.nilaiAkademik.find(
-      (n) =>
-        matchesStudentScore(n, currentStudent) &&
-        matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
-        n.kelas === selectedKelas &&
-        n.semester === selectedSemester
+    const sc = findBestMatchingScore(
+      db.nilaiAkademik,
+      currentStudent,
+      m.mataPelajaran,
+      selectedSemester,
+      selectedKelas
     );
-    const nilaiAkhir = sc ? sc.nilaiAkhir : 0;
+    const kkm = m.kkm ?? sc?.kkm ?? 75;
+    const formatif = sc?.formatif;
+    const nilaiPts = sc?.pts;
+    const hasKm = Boolean(sc && hasKurikulumMerdekaInputs(sc));
+    const matchedTps = getMatchedTpsForSubjectAndStudent(
+      m.mataPelajaran,
+      selectedKelas,
+      db.tujuanPembelajaran,
+      currentStudent.agama
+    );
+    const lmTitles = resolveLingkupMateriTitles(
+      db.lingkupMateriTitles,
+      selectedKelas,
+      m.mataPelajaran,
+      currentStudent.agama
+    );
+    const callName = formatStudentCallName(currentStudent.namaSiswa, currentStudent.bukuInduk?.namaPanggilan);
+    const km = hasKm && sc
+      ? calculateKurikulumMerdekaScores(
+          sc,
+          matchedTps,
+          m.mataPelajaran,
+          lmTitles,
+          db.kkmSettings,
+          callName,
+          kkm
+        )
+      : null;
+    const rawNilaiAkhir = sc ? sc.nilaiAkhir : 0;
+    const nilaiAkhir = km && km.nilaiAkhir > 0 ? km.nilaiAkhir : rawNilaiAkhir;
+    const livePredikat =
+      nilaiAkhir > 0
+        ? getPredikatFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+        : '-';
+    const liveCapaian =
+      nilaiAkhir > 0
+        ? getCapaianFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+        : '-';
     const tpResult =
       nilaiAkhir > 0
         ? generateReportDescriptionFromTP(
@@ -152,12 +204,42 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
             nilaiAkhir,
             db.tujuanPembelajaran,
             currentStudent.namaSiswa,
-            currentStudent.agama
+            currentStudent.agama,
+            db.kkmSettings,
+            currentStudent.bukuInduk?.namaPanggilan,
+            kkm
           )
         : null;
-    const kkm = sc?.kkm || m.kkm || 75;
-    const formatif = sc?.formatif;
-    const nilaiPts = sc?.pts;
+
+    const isManual = Boolean(sc?.isManualDescription);
+    const hasStaleDesc =
+      !sc?.deskripsiRapor?.trim() ||
+      hasLegacyGenericDescription(sc) ||
+      (livePredikat !== 'Cukup' &&
+        (sc.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+          (sc.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+      sc.predikat !== livePredikat ||
+      sc.kkm !== kkm;
+
+    const deskripsiTercapai = isManual
+      ? sc?.deskripsiTercapai || ''
+      : km?.deskripsiTercapai ||
+        (hasStaleDesc ? tpResult?.deskripsiTercapai : sc?.deskripsiTercapai) ||
+        tpResult?.deskripsiTercapai ||
+        '';
+    const deskripsiPerluPeningkatan = isManual
+      ? sc?.deskripsiPerluPeningkatan || ''
+      : km?.deskripsiPerluPeningkatan ||
+        (hasStaleDesc ? tpResult?.deskripsiPerluPeningkatan : sc?.deskripsiPerluPeningkatan) ||
+        tpResult?.deskripsiPerluPeningkatan ||
+        '';
+    const deskripsiRapor = isManual
+      ? sc?.deskripsiRapor?.trim() || tpResult?.deskripsiRapor || '-'
+      : km?.deskripsiRapor ||
+        (hasStaleDesc ? tpResult?.deskripsiRapor : sc?.deskripsiRapor) ||
+        tpResult?.deskripsiRapor ||
+        '-';
+
     return {
       mapel: m,
       score: {
@@ -165,31 +247,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
         formatif,
         nilaiPts,
         nilaiAkhir,
-        predikat:
-          sc?.predikat ||
-          (nilaiAkhir > 0
-            ? nilaiAkhir >= 88
-              ? 'Sangat Baik'
-              : nilaiAkhir >= 78
-              ? 'Baik'
-              : nilaiAkhir >= 68
-              ? 'Cukup'
-              : 'Perlu Bimbingan'
-            : '-'),
-        capaianKompetensi:
-          sc?.capaianKompetensi ||
-          (nilaiAkhir > 0
-            ? nilaiAkhir >= 88
-              ? 'Sangat Baik'
-              : nilaiAkhir >= 78
-              ? 'Baik'
-              : nilaiAkhir >= 68
-              ? 'Cukup'
-              : 'Perlu Pendampingan'
-            : '-'),
-        deskripsiRapor: sc?.deskripsiRapor?.trim() ? sc.deskripsiRapor : tpResult?.deskripsiRapor || '-',
-        deskripsiTercapai: sc?.deskripsiTercapai || tpResult?.deskripsiTercapai || '',
-        deskripsiPerluPeningkatan: sc?.deskripsiPerluPeningkatan || tpResult?.deskripsiPerluPeningkatan || ''
+        predikat: isManual && sc?.predikat ? sc.predikat : livePredikat,
+        capaianKompetensi: isManual && sc?.capaianKompetensi ? sc.capaianKompetensi : liveCapaian,
+        deskripsiRapor,
+        deskripsiTercapai,
+        deskripsiPerluPeningkatan
       }
     };
   });

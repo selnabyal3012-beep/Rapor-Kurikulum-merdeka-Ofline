@@ -41,7 +41,11 @@ import {
 } from '../../utils/excelTableHelper';
 import { ClassLevel } from '../../types';
 import { useApp, MenuKey } from '../../context/AppContext';
-import { generateReportDescriptionFromTP } from '../../utils/tpDescriptionHelper';
+import {
+  generateReportDescriptionFromTP,
+  getCapaianFromScore,
+  matchesCanonicalSubject
+} from '../../utils/tpDescriptionHelper';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { parseAndImportTemplate, ImportResult } from '../../utils/templateImporter';
 import { matchesStudentRecord, matchesStudentScore } from '../../utils/studentSyncHelper';
@@ -1471,9 +1475,22 @@ export const TemplateDataSection: React.FC = () => {
         'Capaian Kompetensi',
         'Deskripsi Capaian dari TP'
       ];
+      const targetMapelKkm =
+        db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, generatorMapel))?.kkm ?? 75;
       siswaDiKelas.forEach((s) => {
-        const descResult = generateReportDescriptionFromTP(generatorMapel, generatorKelas, 82, db.tujuanPembelajaran, s.namaSiswa);
-        rows.push([s.nisn, s.namaSiswa, generatorKelas, 'Ganjil', generatorMapel, 82, 84, 83, 'Baik', descResult.deskripsiRapor]);
+        const descResult = generateReportDescriptionFromTP(
+          generatorMapel,
+          generatorKelas,
+          83,
+          db.tujuanPembelajaran,
+          s.namaSiswa,
+          s.agama,
+          db.kkmSettings,
+          s.bukuInduk?.namaPanggilan,
+          targetMapelKkm
+        );
+        const cap = getCapaianFromScore(83, db.kkmSettings?.kktpRanges, targetMapelKkm, db.kkmSettings);
+        rows.push([s.nisn, s.namaSiswa, generatorKelas, 'Ganjil', generatorMapel, 82, 84, 83, cap, descResult.deskripsiRapor]);
       });
     } else {
       fileName = `template-deskripsi-${generatorMapel.toLowerCase().replace(/[^a-z0-9]/g, '-')}-kelas-${generatorKelas}.csv`;
@@ -1490,8 +1507,21 @@ export const TemplateDataSection: React.FC = () => {
         'Perlu Peningkatan',
         'Deskripsi Rapor Resmi (Narasi Otomatis Kurikulum Merdeka)'
       ];
+      const targetMapelKkm =
+        db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, generatorMapel))?.kkm ?? 75;
       siswaDiKelas.forEach((s) => {
-        const descResult = generateReportDescriptionFromTP(generatorMapel, generatorKelas, 85, db.tujuanPembelajaran, s.namaSiswa);
+        const descResult = generateReportDescriptionFromTP(
+          generatorMapel,
+          generatorKelas,
+          85,
+          db.tujuanPembelajaran,
+          s.namaSiswa,
+          s.agama,
+          db.kkmSettings,
+          s.bukuInduk?.namaPanggilan,
+          targetMapelKkm
+        );
+        const cap = getCapaianFromScore(85, db.kkmSettings?.kktpRanges, targetMapelKkm, db.kkmSettings);
         rows.push([
           s.nisn,
           s.namaSiswa,
@@ -1499,7 +1529,7 @@ export const TemplateDataSection: React.FC = () => {
           'Ganjil',
           generatorMapel,
           85,
-          'Sangat Baik',
+          cap,
           descResult.linkedTpKodes.join(', ') || 'TP001',
           descResult.deskripsiTercapai,
           descResult.deskripsiPerluPeningkatan,

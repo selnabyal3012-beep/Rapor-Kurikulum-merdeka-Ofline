@@ -48,9 +48,20 @@ import {
   generateReportDescriptionFromTP,
   getNamaPelajaranAgama,
   matchesCanonicalSubject,
-  getCapaianFromScore
+  getCapaianFromScore,
+  getPredikatFromScore,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
+  getMatchedTpsForSubjectAndStudent,
+  resolveLingkupMateriTitles,
+  formatStudentCallName,
+  hasLegacyGenericDescription
 } from '../../utils/tpDescriptionHelper';
-import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import {
+  matchesStudentScore,
+  matchesStudentRecord,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
 import { ReportBottomSection } from '../print/ReportBottomSection';
 import {
   ReportAcademicHeaderAndScores,
@@ -646,18 +657,53 @@ export const AcademicReportViewSection: React.FC<AcademicReportViewSectionProps>
 
   // Get matching academic scores dynamically linked to Tujuan Pembelajaran (TP)
   const studentScores = filteredMataPelajaran.map((m) => {
-    const sc = db.nilaiAkademik.find(
-      (n) =>
-        matchesStudentScore(n, currentStudent) &&
-        matchesCanonicalSubject(n.mataPelajaran, m.mataPelajaran) &&
-        n.kelas === selectedKelas &&
-        n.semester === activeSemester
+    const sc = findBestMatchingScore(
+      db.nilaiAkademik,
+      currentStudent,
+      m.mataPelajaran,
+      activeSemester,
+      selectedKelas
     );
 
-    const kkm = sc?.kkm || m.kkm || 75;
+    const kkm = m.kkm ?? sc?.kkm ?? 75;
     const formatif = sc?.formatif;
     const nilaiPts = sc?.pts;
-    const nilaiAkhir = sc ? sc.nilaiAkhir : 0;
+    const hasKm = Boolean(sc && hasKurikulumMerdekaInputs(sc));
+    const matchedTps = getMatchedTpsForSubjectAndStudent(
+      m.mataPelajaran,
+      selectedKelas,
+      db.tujuanPembelajaran,
+      currentStudent.agama
+    );
+    const lmTitles = resolveLingkupMateriTitles(
+      db.lingkupMateriTitles,
+      selectedKelas,
+      m.mataPelajaran,
+      currentStudent.agama
+    );
+    const callName = formatStudentCallName(currentStudent.namaSiswa, currentStudent.bukuInduk?.namaPanggilan);
+    const km = hasKm && sc
+      ? calculateKurikulumMerdekaScores(
+          sc,
+          matchedTps,
+          m.mataPelajaran,
+          lmTitles,
+          db.kkmSettings,
+          callName,
+          kkm
+        )
+      : null;
+    const rawNilaiAkhir = sc ? sc.nilaiAkhir : 0;
+    const nilaiAkhir = km && km.nilaiAkhir > 0 ? km.nilaiAkhir : rawNilaiAkhir;
+    const livePredikat =
+      nilaiAkhir > 0
+        ? getPredikatFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+        : '-';
+    const liveCapaian =
+      nilaiAkhir > 0
+        ? getCapaianFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+        : '-';
+
     const tpResult =
       nilaiAkhir > 0
         ? generateReportDescriptionFromTP(
@@ -668,19 +714,42 @@ export const AcademicReportViewSection: React.FC<AcademicReportViewSectionProps>
             currentStudent.namaSiswa,
             currentStudent.agama,
             db.kkmSettings,
-            currentStudent.bukuInduk?.namaPanggilan
+            currentStudent.bukuInduk?.namaPanggilan,
+            kkm
           )
         : null;
 
-    // If score has custom non-empty description, respect it; otherwise use the connected TP description
-    const deskripsiRapor =
-      sc?.deskripsiRapor && sc.deskripsiRapor.trim() !== ''
-        ? sc.deskripsiRapor
-        : tpResult?.deskripsiRapor || '-';
+    const isManual = Boolean(sc?.isManualDescription);
+    const hasStaleDesc =
+      !sc?.deskripsiRapor?.trim() ||
+      hasLegacyGenericDescription(sc) ||
+      (livePredikat !== 'Cukup' &&
+        (sc.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+          (sc.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+      sc.predikat !== livePredikat ||
+      sc.kkm !== kkm;
+
+    const deskripsiTercapai = isManual
+      ? sc?.deskripsiTercapai || ''
+      : km?.deskripsiTercapai ||
+        (hasStaleDesc ? tpResult?.deskripsiTercapai : sc?.deskripsiTercapai) ||
+        tpResult?.deskripsiTercapai ||
+        '';
+    const deskripsiPerluPeningkatan = isManual
+      ? sc?.deskripsiPerluPeningkatan || ''
+      : km?.deskripsiPerluPeningkatan ||
+        (hasStaleDesc ? tpResult?.deskripsiPerluPeningkatan : sc?.deskripsiPerluPeningkatan) ||
+        tpResult?.deskripsiPerluPeningkatan ||
+        '';
+    const deskripsiRapor = isManual
+      ? sc?.deskripsiRapor?.trim() || tpResult?.deskripsiRapor || '-'
+      : km?.deskripsiRapor ||
+        (hasStaleDesc ? tpResult?.deskripsiRapor : sc?.deskripsiRapor) ||
+        tpResult?.deskripsiRapor ||
+        '-';
 
     const capaianKompetensi =
-      sc?.capaianKompetensi ||
-      (nilaiAkhir > 0 ? getCapaianFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges) : '-');
+      isManual && sc?.capaianKompetensi ? sc.capaianKompetensi : liveCapaian;
 
     return {
       mapel: m,
@@ -691,8 +760,8 @@ export const AcademicReportViewSection: React.FC<AcademicReportViewSectionProps>
         nilaiAkhir,
         capaianKompetensi,
         deskripsiRapor,
-        deskripsiTercapai: sc?.deskripsiTercapai || tpResult?.deskripsiTercapai || '',
-        deskripsiPerluPeningkatan: sc?.deskripsiPerluPeningkatan || tpResult?.deskripsiPerluPeningkatan || ''
+        deskripsiTercapai,
+        deskripsiPerluPeningkatan
       },
       linkedTpKodes: tpResult?.linkedTpKodes || []
     };

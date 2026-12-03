@@ -41,8 +41,7 @@ const MENU_TITLE_MAP: Record<MenuKey, string> = {
   cetak_rapor_semester_1: 'Cetak Rapor Semester 1',
   cetak_rapor_semester_2: 'Cetak Rapor Semester 2',
   pengaturan: 'Pengaturan',
-  backup_restore: 'Backup & Restore DB',
-  google_sheets: 'Google Sheets'
+  backup_restore: 'Backup & Restore DB'
 };
 
 const DATA_SPECIFIC_MENUS: Set<MenuKey> = new Set([
@@ -87,11 +86,15 @@ export const ClearAllDataModal: React.FC = () => {
     clearAllData,
     clearSingleSubjectData,
     activeSubjectForClear,
-    clearModalTargetSubject
+    clearModalTargetSubject,
+    safetyBackupInfo,
+    restoreLatestSafetyBackup
   } = useApp();
 
   const [includeSekolah, setIncludeSekolah] = useState(true);
   const [showAllDangerSection, setShowAllDangerSection] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<'single' | 'menu' | 'all' | null>(null);
+  const [isRestoring, setIsRestoring] = useState(false);
 
   // Daftar seluruh mata pelajaran unik dari db.mataPelajaran, nilaiAkademik, & tujuanPembelajaran
   const availableSubjects = useMemo(() => {
@@ -125,6 +128,7 @@ export const ClearAllDataModal: React.FC = () => {
   useEffect(() => {
     if (!isClearDataModalOpen) return;
     setShowAllDangerSection(false);
+    setPendingConfirm(null);
 
     const preferred =
       clearModalTargetSubject ||
@@ -228,22 +232,49 @@ export const ClearAllDataModal: React.FC = () => {
 
   const handleClearSingleSubject = () => {
     if (!selectedSubject) return;
+    if (pendingConfirm !== 'single') {
+      setPendingConfirm('single');
+      return;
+    }
     clearSingleSubjectData(selectedSubject, {
       scope: subjectScope,
       kelasOnly,
       semesterOnly
     });
+    setPendingConfirm(null);
     setIsClearDataModalOpen(false);
   };
 
   const handleClearMenuOnly = () => {
+    if (pendingConfirm !== 'menu') {
+      setPendingConfirm('menu');
+      return;
+    }
     clearCurrentMenuData(activeMenu);
+    setPendingConfirm(null);
     setIsClearDataModalOpen(false);
   };
 
   const handleClearAll = () => {
+    if (pendingConfirm !== 'all') {
+      setPendingConfirm('all');
+      return;
+    }
     clearAllData(includeSekolah);
+    setPendingConfirm(null);
     setIsClearDataModalOpen(false);
+  };
+
+  const handleRestoreSafety = async () => {
+    setIsRestoring(true);
+    try {
+      const res = await restoreLatestSafetyBackup();
+      if (res.success) {
+        setIsClearDataModalOpen(false);
+      }
+    } finally {
+      setIsRestoring(false);
+    }
   };
 
   return (
@@ -381,26 +412,63 @@ export const ClearAllDataModal: React.FC = () => {
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleClearSingleSubject}
-                    disabled={!selectedSubject}
-                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    <Trash2 size={13} />
-                    <span>Bersihkan Mapel: {selectedSubject}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {pendingConfirm === 'single' && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(null)}
+                        className="h-8 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleClearSingleSubject}
+                      disabled={!selectedSubject}
+                      className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-white font-black text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50 ${
+                        pendingConfirm === 'single'
+                          ? 'bg-red-700 hover:bg-red-800 ring-2 ring-red-300 animate-pulse'
+                          : 'bg-rose-600 hover:bg-rose-700'
+                      }`}
+                    >
+                      <Trash2 size={13} />
+                      <span>
+                        {pendingConfirm === 'single'
+                          ? `Klik Sekali Lagi untuk Hapus ${selectedSubject}`
+                          : `Bersihkan Mapel: ${selectedSubject}`}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </>
             )}
           </div>
 
-          {/* Info Undo */}
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200">
-            <RotateCcw size={13} className="text-emerald-600 shrink-0" />
-            <span>
-              <strong>Aman:</strong> Anda selalu bisa menekan tombol <strong>Undo</strong> jika ingin membatalkan pembersihan.
-            </span>
+          {/* Info Undo & Auto-Backup Aman */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200">
+            <div className="flex items-center gap-2">
+              <RotateCcw size={13} className="text-emerald-600 shrink-0" />
+              <span>
+                <strong>Perlindungan Otomatis:</strong> Cadangan data siswa &amp; nilai dibuat otomatis sebelum hapus.
+                {safetyBackupInfo && (
+                  <span className="block text-[10.5px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                    Cadangan terakhir: {safetyBackupInfo.siswaCount} siswa • {safetyBackupInfo.filledNilaiCount} nilai terisi ({safetyBackupInfo.savedAt})
+                  </span>
+                )}
+              </span>
+            </div>
+            {safetyBackupInfo && (
+              <button
+                type="button"
+                onClick={handleRestoreSafety}
+                disabled={isRestoring}
+                className="h-7 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 shrink-0"
+              >
+                <RotateCcw size={12} />
+                <span>{isRestoring ? 'Memulihkan...' : 'Pulihkan Data Terakhir'}</span>
+              </button>
+            )}
           </div>
 
           {/* Opsi Lanjutan (Menu Aktif / Semua Data) */}
@@ -460,24 +528,49 @@ export const ClearAllDataModal: React.FC = () => {
             )}
 
             <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+              {pendingConfirm && (
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  className="h-7 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-[11px] cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
               {supportsSingleMenuClear && (
                 <button
                   type="button"
                   onClick={handleClearMenuOnly}
-                  className="h-7 px-2.5 inline-flex items-center gap-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[11px] shadow-2xs transition-all cursor-pointer"
+                  className={`h-7 px-2.5 inline-flex items-center gap-1 rounded-lg font-black text-[11px] shadow-2xs transition-all cursor-pointer ${
+                    pendingConfirm === 'menu'
+                      ? 'bg-amber-600 text-white ring-2 ring-amber-300'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                  }`}
                 >
                   <Eraser size={12} />
-                  <span>Bersihkan Menu Ini ({activeMenuTitle})</span>
+                  <span>
+                    {pendingConfirm === 'menu'
+                      ? `Konfirmasi Kosongkan ${activeMenuTitle}`
+                      : `Bersihkan Menu Ini (${activeMenuTitle})`}
+                  </span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="h-7 px-2.5 inline-flex items-center gap-1 rounded-lg bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white border border-rose-300 font-black text-[11px] transition-all cursor-pointer"
+                className={`h-7 px-2.5 inline-flex items-center gap-1 rounded-lg border font-black text-[11px] transition-all cursor-pointer ${
+                  pendingConfirm === 'all'
+                    ? 'bg-red-700 text-white border-red-800 ring-2 ring-red-300'
+                    : 'bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white border-rose-300'
+                }`}
               >
                 <Trash2 size={12} />
-                <span>Bersihkan Semua Menu</span>
+                <span>
+                  {pendingConfirm === 'all'
+                    ? 'Klik Sekali Lagi: Hapus Semua Menu'
+                    : 'Bersihkan Semua Menu'}
+                </span>
               </button>
             </div>
           </div>

@@ -12,6 +12,7 @@ export interface BeforeInstallPromptEvent extends Event {
 
 interface PWAStateSnapshot {
   isOnline: boolean;
+  offlineOnlyMode: boolean;
   deferredPrompt: BeforeInstallPromptEvent | null;
   isInstalled: boolean;
   isIOS: boolean;
@@ -21,6 +22,22 @@ interface PWAStateSnapshot {
   offlineStatus: OfflineReadinessStatus | null;
   isPreparingOffline: boolean;
 }
+
+const OFFLINE_MODE_STORAGE_KEY = 'sdn_balil_offline_only_mode';
+
+const readOfflineOnlyPreference = (): boolean => {
+  if (typeof window === 'undefined') return true;
+  try {
+    const val = window.localStorage.getItem(OFFLINE_MODE_STORAGE_KEY);
+    if (val === null) {
+      window.localStorage.setItem(OFFLINE_MODE_STORAGE_KEY, 'true');
+      return true;
+    }
+    return val !== 'false';
+  } catch {
+    return true;
+  }
+};
 
 const listeners = new Set<() => void>();
 
@@ -47,7 +64,8 @@ const checkInIframe = (): boolean => {
 };
 
 const state: PWAStateSnapshot = {
-  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : false,
+  offlineOnlyMode: readOfflineOnlyPreference(),
   deferredPrompt: null,
   isInstalled: checkStandalone(),
   isIOS:
@@ -55,7 +73,7 @@ const state: PWAStateSnapshot = {
       ? /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase())
       : false,
   isInIframe: checkInIframe(),
-  isOfflineReady: checkStandaloneFile(),
+  isOfflineReady: checkStandaloneFile() || readOfflineOnlyPreference(),
   isStandaloneFile: checkStandaloneFile(),
   offlineStatus: null,
   isPreparingOffline: false,
@@ -145,9 +163,23 @@ const initGlobalListeners = () => {
         }
       })
       .catch(() => {});
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      state.isOfflineReady = true;
+      notify();
+      void refreshOfflineStatus();
+    });
   }
 
-  void refreshOfflineStatus();
+  void refreshOfflineStatus().then((status) => {
+    if (
+      window.location.protocol !== 'file:' &&
+      navigator.onLine !== false &&
+      (!status.hasOfflineBundleCached || status.cachedAssetsCount === 0)
+    ) {
+      void prepareOfflineMode(true);
+    }
+  });
 
   const displayMedia = window.matchMedia('(display-mode: standalone)');
   const handleDisplayChange = (e: MediaQueryListEvent) => {

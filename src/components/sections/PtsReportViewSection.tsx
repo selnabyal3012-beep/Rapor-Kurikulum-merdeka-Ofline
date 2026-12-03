@@ -5,32 +5,39 @@ import {
   ChevronRight,
   Download,
   ScrollText,
-  User,
-  GraduationCap,
-  Calendar,
   CheckCircle,
-  Award,
-  Sparkles,
-  Info,
   Upload,
   Eye,
   EyeOff
 } from 'lucide-react';
 import { useApp, PAPER_SIZE_MAP, getReportFontCssStack } from '../../context/AppContext';
 import { ClassLevel, SemesterType } from '../../types';
-import { LogoKabupaten, LogoTutWuriHandayani } from '../common/OfficialLogos';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { SubjectPrintFilterBar } from '../common/SubjectPrintFilterBar';
 import { PrintTypographyControl } from '../common/PrintTypographyControl';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import { ReportBottomSection } from '../print/ReportBottomSection';
+import {
+  ReportAcademicHeaderAndScores,
+  ReportExtracurricularTable,
+  splitAcademicScoresForPages
+} from '../print/ReportAcademicTables';
 import {
   generateReportDescriptionFromTP,
-  getNamaPelajaranAgama,
-  matchesCanonicalSubject,
   getPredikatFromScore,
-  getCapaianFromScore
+  getCapaianFromScore,
+  calculateKurikulumMerdekaScores,
+  hasKurikulumMerdekaInputs,
+  getMatchedTpsForSubjectAndStudent,
+  resolveLingkupMateriTitles,
+  formatStudentCallName,
+  hasLegacyGenericDescription
 } from '../../utils/tpDescriptionHelper';
-import { matchesStudentScore, matchesStudentRecord } from '../../utils/studentSyncHelper';
+import {
+  matchesStudentRecord,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
 import {
   buildStyledExcelSheet,
@@ -159,32 +166,73 @@ export const PtsReportViewSection: React.FC = () => {
     }
   };
 
-  // Nilai PTS siswa (Mengikuti filter mata pelajaran pilihan / keadaan sekolah)
+  // Nilai PTS siswa (Mengikuti format 4 kolom Kurikulum Merdeka: No | Mata Pelajaran | Nilai Akhir | Capaian Kompetensi)
   const studentScores = printableMataPelajaran.map((mapel) => {
     const sc = currentStudent
-      ? db.nilaiAkademik.find(
-          (n) =>
-            matchesStudentScore(n, currentStudent) &&
-            n.kelas === selectedKelas &&
-            n.semester === selectedSemester &&
-            matchesCanonicalSubject(n.mataPelajaran, mapel.mataPelajaran)
+      ? findBestMatchingScore(
+          db.nilaiAkademik,
+          currentStudent,
+          mapel.mataPelajaran,
+          selectedSemester,
+          selectedKelas
         )
       : undefined;
 
+    const kkm = mapel.kkm ?? sc?.kkm ?? 75;
     const formatif = sc?.formatif;
     const ptsScore = sc?.pts;
     const ptsParts = [formatif, ptsScore].filter(
       (v): v is number => typeof v === 'number' && !Number.isNaN(v)
     );
-    // Nilai Tengah Semester adalah rata-rata formatif dan PTS yang diisi
+
+    const hasKm = Boolean(sc && hasKurikulumMerdekaInputs(sc));
+    const matchedTps = currentStudent
+      ? getMatchedTpsForSubjectAndStudent(
+          mapel.mataPelajaran,
+          selectedKelas,
+          db.tujuanPembelajaran,
+          currentStudent.agama
+        )
+      : [];
+    const lmTitles = currentStudent
+      ? resolveLingkupMateriTitles(
+          db.lingkupMateriTitles,
+          selectedKelas,
+          mapel.mataPelajaran,
+          currentStudent.agama
+        )
+      : {};
+    const callName = currentStudent
+      ? formatStudentCallName(currentStudent.namaSiswa, currentStudent.bukuInduk?.namaPanggilan)
+      : '';
+    const km =
+      hasKm && sc
+        ? calculateKurikulumMerdekaScores(
+            sc,
+            matchedTps,
+            mapel.mataPelajaran,
+            lmTitles,
+            db.kkmSettings,
+            callName,
+            kkm
+          )
+        : null;
+
+    // Nilai Tengah Semester: rata-rata Formatif & PTS bila diisi, jika tidak pakai NA KM / nilaiAkhir
     const nilaiTengahSemester =
       ptsParts.length > 0
         ? Math.round(ptsParts.reduce((a, b) => a + b, 0) / ptsParts.length)
+        : km && km.nilaiAkhir > 0
+        ? km.nilaiAkhir
         : sc?.nilaiAkhir || 0;
 
-    const predikat =
+    const livePredikat =
       nilaiTengahSemester > 0
-        ? getPredikatFromScore(nilaiTengahSemester, db.kkmSettings?.kktpRanges)
+        ? getPredikatFromScore(nilaiTengahSemester, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+        : '-';
+    const liveCapaian =
+      nilaiTengahSemester > 0
+        ? getCapaianFromScore(nilaiTengahSemester, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
         : '-';
 
     const tpResult =
@@ -197,38 +245,124 @@ export const PtsReportViewSection: React.FC = () => {
             currentStudent?.namaSiswa,
             currentStudent?.agama,
             db.kkmSettings,
-            currentStudent?.bukuInduk?.namaPanggilan
+            currentStudent?.bukuInduk?.namaPanggilan,
+            kkm
           )
         : null;
 
-    const catatan =
-      sc?.deskripsiTercapai && sc.deskripsiTercapai.trim() !== ''
-        ? sc.deskripsiTercapai
-        : tpResult?.deskripsiTercapai || tpResult?.deskripsiRapor || '-';
+    const isManual = Boolean(sc?.isManualDescription);
+    const hasStaleDesc =
+      !sc?.deskripsiRapor?.trim() ||
+      hasLegacyGenericDescription(sc) ||
+      (livePredikat !== 'Cukup' &&
+        (sc.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+          (sc.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+      sc.predikat !== livePredikat ||
+      sc.kkm !== kkm ||
+      (ptsParts.length > 0 && nilaiTengahSemester !== sc?.nilaiAkhir);
 
-    const kkm = sc?.kkm || mapel.kkm || 75;
+    const deskripsiTercapai = isManual
+      ? sc?.deskripsiTercapai || ''
+      : ptsParts.length > 0
+      ? tpResult?.deskripsiTercapai || ''
+      : km?.deskripsiTercapai ||
+        (hasStaleDesc ? tpResult?.deskripsiTercapai : sc?.deskripsiTercapai) ||
+        tpResult?.deskripsiTercapai ||
+        '';
+
+    const deskripsiPerluPeningkatan = isManual
+      ? sc?.deskripsiPerluPeningkatan || ''
+      : ptsParts.length > 0
+      ? tpResult?.deskripsiPerluPeningkatan || ''
+      : km?.deskripsiPerluPeningkatan ||
+        (hasStaleDesc
+          ? tpResult?.deskripsiPerluPeningkatan
+          : sc?.deskripsiPerluPeningkatan) ||
+        tpResult?.deskripsiPerluPeningkatan ||
+        '';
+
+    const deskripsiRapor = isManual
+      ? sc?.deskripsiRapor?.trim() || tpResult?.deskripsiRapor || '-'
+      : ptsParts.length > 0
+      ? tpResult?.deskripsiRapor || '-'
+      : km?.deskripsiRapor ||
+        (hasStaleDesc ? tpResult?.deskripsiRapor : sc?.deskripsiRapor) ||
+        tpResult?.deskripsiRapor ||
+        '-';
+
+    const predikat = isManual && sc?.predikat ? sc.predikat : livePredikat;
     const capaianKompetensi =
-      nilaiTengahSemester > 0
-        ? getCapaianFromScore(nilaiTengahSemester, db.kkmSettings?.kktpRanges)
-        : '-';
+      isManual && sc?.capaianKompetensi ? sc.capaianKompetensi : liveCapaian;
 
     return {
       mapel,
+      score: {
+        kkm,
+        formatif,
+        nilaiPts: ptsScore,
+        nilaiAkhir: nilaiTengahSemester,
+        predikat,
+        capaianKompetensi,
+        deskripsiRapor,
+        deskripsiTercapai,
+        deskripsiPerluPeningkatan
+      },
       kkm,
       formatif,
       ptsScore,
       nilaiTengahSemester,
       predikat,
       capaianKompetensi,
-      catatan,
+      catatan: deskripsiRapor || deskripsiTercapai || '-',
       linkedTpKodes: tpResult?.linkedTpKodes || []
     };
   });
 
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () => {
+      if (!currentStudent) return '';
+      const lines = studentScores.map(
+        (s, idx) =>
+          `${idx + 1}. ${s.mapel.mataPelajaran}: ${
+            s.nilaiTengahSemester > 0 ? s.nilaiTengahSemester : '-'
+          }`
+      );
+      return [
+        `RAPOR PTS — ${currentStudent.namaSiswa}`,
+        `Kelas: ${selectedKelas} | Semester: ${selectedSemester}`,
+        ...lines
+      ].join('\n');
+    },
+    sortLabels: {
+      asc: 'Mata pelajaran diurutkan A → Z',
+      desc: 'Mata pelajaran diurutkan Z → A',
+      default: 'Urutan mata pelajaran dikembalikan ke susunan kurikulum'
+    }
+  });
+
+  const sortedStudentScores =
+    wordBar.subjectSortOrder === 'default'
+      ? studentScores
+      : [...studentScores].sort((a, b) =>
+          wordBar.subjectSortOrder === 'asc'
+            ? a.mapel.mataPelajaran.localeCompare(b.mapel.mataPelajaran, 'id')
+            : b.mapel.mataPelajaran.localeCompare(a.mapel.mataPelajaran, 'id')
+        );
+
+  const { hasPart2 } = splitAcademicScoresForPages(sortedStudentScores);
+  const waliKelasData = db.kelas.find((k) => k.namaKelas === selectedKelas);
+  const waliKelasGuru = {
+    namaGuru: db.sekolah.waliKelas || waliKelasData?.waliKelas || 'Selpius Nabyal, S.Pd.Gr',
+    nip: db.sekolah.nipWaliKelas || '-'
+  };
+
   // Ekstrakurikuler siswa
   const studentEkskul = currentStudent
     ? db.ekstrakurikuler.filter(
-        (e) => matchesStudentRecord(e, currentStudent) && e.semester === selectedSemester
+        (e) =>
+          matchesStudentRecord(e, currentStudent) &&
+          e.kelas === selectedKelas &&
+          e.semester === selectedSemester
       )
     : [];
 
@@ -605,277 +739,107 @@ export const PtsReportViewSection: React.FC = () => {
       </div>
 
       {/* PENGATURAN BENTUK HURUF & UKURAN HURUF CETAK RAPOR PTS */}
-      <PrintTypographyControl className="mb-2.5" />
+      <PrintTypographyControl className="mb-2" />
 
-      {/* Main Printable Area (Paper Document) */}
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Rapor PTS"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • ${
+          selectedSemester === 'Genap' || selectedSemester === '2' ? 'Sem 2' : 'Sem 1'
+        }`}
+        students={studentsInClass.map((s) => ({
+          id: s.idSiswa,
+          label: `${s.namaSiswa} (${s.nisn || s.nis || '-'})`
+        }))}
+        selectedStudentId={currentStudent?.idSiswa}
+        onSelectStudent={(id) => setPrintTargetStudentId(id)}
+        onPrevStudent={handlePrev}
+        onNextStudent={handleNext}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
+      {/* Main Printable Area (Paper Document - Format Resmi 4 Kolom Kurikulum Merdeka) */}
       <div
         ref={paperStageRef}
-        className="printable-print-zone bg-white p-1 sm:p-2 overflow-x-auto print:bg-white print:p-0 print:border-none print:overflow-visible print:block"
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`printable-print-zone ${wordBar.stageClasses} bg-white p-1 sm:p-2 overflow-x-auto print:bg-white print:p-0 print:border-none print:overflow-visible print:block space-y-6 print:space-y-0`}
         style={{ ['--screen-paper-zoom' as string]: effectiveScreenZoom.toFixed(3) }}
       >
+        {/* LEMBAR 1: IDENTITAS & TABEL NILAI PTS (WAJIB + SENI PILIHAN) */}
         <div
-          className={`report-typography-scope report-paper-sheet bg-white shadow-2xs border border-slate-200 print:border-none print:shadow-none ${sheetMaxWClass} mx-auto printable-area text-slate-900 leading-normal scroll-smooth print:max-w-none print:w-full`}
+          className={`report-typography-scope report-paper-sheet bg-white shadow-2xs border border-slate-200 print:border-none print:shadow-none ${sheetMaxWClass} mx-auto printable-area text-slate-900 leading-normal scroll-smooth print:max-w-none print:w-full print-page-break ${!hasPart2 ? 'print-last-sheet' : ''}`}
           style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
         >
-          {/* Kop Sekolah dengan Logo Kab & Tut Wuri Handayani */}
-          <div className="border-b-2 border-slate-900 pb-4 mb-6 flex items-center justify-between gap-4 print-kop-header">
-            {/* Logo Kiri: Logo Pemda Kabupaten */}
-            <div className="min-w-[64px] shrink-0 flex items-center justify-center">
-              <LogoKabupaten
-                url={db.sekolah.logoKiriUrl}
-                size={68}
-                maxScale={145}
-                label="Logo Pemda Kab"
+          <ReportAcademicHeaderAndScores
+            student={currentStudent}
+            sekolah={db.sekolah}
+            selectedKelas={selectedKelas}
+            selectedFase={currentStudent?.fase || 'B'}
+            semester={selectedSemester}
+            studentScores={sortedStudentScores}
+            pagePart={hasPart2 ? 'part1' : 'all'}
+            reportTitle="LAPORAN HASIL BELAJAR TENGAH SEMESTER (PTS)"
+            semesterLabel={`Tengah Semester ${selectedSemester === 'Genap' || selectedSemester === '2' ? '2 (Genap)' : '1 (Ganjil)'}`}
+          />
+
+          {!hasPart2 && (
+            <>
+              {printShowEkskul && (
+                <div className="mt-4">
+                  <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+                </div>
+              )}
+              <ReportBottomSection
+                semester={selectedSemester}
+                student={currentStudent}
+                selectedKelas={selectedKelas}
+                sekolah={db.sekolah}
+                waliKelasGuru={waliKelasGuru}
+                catatanWaliKelas={studentNote}
+                kehadiran={studentAttendance}
+                hideKeputusan
               />
-            </div>
-
-            <div className="flex-1 text-center">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                {db.sekolah.namaPemerintah || 'PEMERINTAH KABUPATEN PEGUNUNGAN BINTANG'}
-              </div>
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                {db.sekolah.namaInstansi || 'DINAS PENDIDIKAN DAN PENGAJARAN'}
-              </div>
-              <h1 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-950 mt-1">
-                {db.sekolah.namaSekolah}
-              </h1>
-              <p className="text-[11px] text-slate-600 mt-1">
-                Alamat: {db.sekolah.alamat}, Distrik {db.sekolah.distrikKecamatan}, Kab. {db.sekolah.kabupaten}, Provinsi {db.sekolah.provinsi}
-              </p>
-              <p className="text-[10px] text-slate-500 font-mono mt-0.5">
-                NPSN: {db.sekolah.npsn || '-'} | NSS: {db.sekolah.nss || '-'} | Kode Pos: {db.sekolah.kodePos || '-'}
-              </p>
-            </div>
-
-            {/* Logo Kanan: Tut Wuri Handayani */}
-            <div className="min-w-[64px] shrink-0 flex items-center justify-center">
-              <LogoTutWuriHandayani
-                url={db.sekolah.logoKananUrl}
-                size={68}
-                maxScale={145}
-                label="Logo Tut Wuri Handayani"
-              />
-            </div>
-          </div>
-
-        {/* Title (Cukup tulis RAPOR sesuai instruksi user) */}
-        <div className="text-center my-4">
-          <h2 className="text-2xl sm:text-3xl font-black uppercase underline decoration-2 underline-offset-4 tracking-widest text-slate-950 font-serif">
-            RAPOR
-          </h2>
-          <p className="text-xs font-bold text-slate-600 mt-1 uppercase tracking-wider">
-            PENILAIAN TENGAH SEMESTER (PTS) • KURIKULUM MERDEKA • TAHUN PELAJARAN {db.sekolah.tahunPelajaran}
-          </p>
-        </div>
-
-        {/* Data Siswa */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs border border-slate-900 p-3.5 bg-white mb-6">
-          <div className="flex">
-            <span className="w-[10.5em] shrink-0 text-slate-700 font-semibold">Nama Peserta Didik</span>
-            <span className="font-bold text-slate-900">: {currentStudent?.namaSiswa}</span>
-          </div>
-          <div className="flex">
-            <span className="w-[9.5em] shrink-0 text-slate-700 font-semibold">Kelas / Fase</span>
-            <span className="font-bold text-slate-900">: Kelas {selectedKelas} (Fase {currentStudent?.fase || 'B'})</span>
-          </div>
-          <div className="flex">
-            <span className="w-[10.5em] shrink-0 text-slate-700 font-semibold">NISN / NIS</span>
-            <span className="font-bold text-slate-900">: {currentStudent?.nisn || '-'} / {currentStudent?.nis || '-'}</span>
-          </div>
-          <div className="flex">
-            <span className="w-[9.5em] shrink-0 text-slate-700 font-semibold">Semester</span>
-            <span className="font-bold text-slate-900">: Tengah Semester {selectedSemester}</span>
-          </div>
-        </div>
-
-        {/* Tabel Nilai PTS */}
-        <div className="mb-6">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2 flex items-center gap-1.5">
-            A. NILAI CAPAIAN PEMBELAJARAN TENGAH SEMESTER
-          </h3>
-          <table className="w-full text-[11px] border-collapse border border-slate-900 bg-white">
-            <thead>
-              <tr className="bg-white text-slate-900 text-center font-bold">
-                <th className="border border-slate-900 py-2 px-2 w-[2.8em]">No</th>
-                <th className="border border-slate-900 py-2 px-3 text-left min-w-[9em] w-[20%]">Mata Pelajaran</th>
-                <th className="border border-slate-900 py-2 px-2 w-[3.8em]">KKM</th>
-                <th className="border border-slate-900 py-2 px-2 w-[4.8em]">Formatif</th>
-                <th className="border border-slate-900 py-2 px-2 w-[4.8em]">Nilai PTS</th>
-                <th className="border border-slate-900 py-2 px-2 w-[4.8em] bg-white">Nilai Akhir</th>
-                <th className="border border-slate-900 py-2 px-2 w-[7em]">Capaian Kompetensi</th>
-                <th className="border border-slate-900 py-2 px-3 text-left">Deskripsi Capaian Pembelajaran</th>
-              </tr>
-            </thead>
-            <tbody>
-              {studentScores.map((item, idx) => (
-                <tr key={item.mapel.kode || item.mapel.mataPelajaran || idx} className="border-t border-slate-900 bg-white">
-                  <td className="border border-slate-900 py-2 px-2 text-center font-mono">{idx + 1}</td>
-                  <td className="border border-slate-900 py-2 px-3 font-semibold text-slate-900">
-                    {item.mapel.mataPelajaran}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-2 text-center font-mono font-bold text-slate-800">
-                    {item.kkm}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-2 text-center font-mono">
-                    {item.formatif ?? '-'}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-2 text-center font-mono">
-                    {item.ptsScore ?? '-'}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-2 text-center font-mono font-bold bg-white">
-                    {item.nilaiTengahSemester > 0 ? item.nilaiTengahSemester : '-'}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-2 text-center font-semibold text-slate-800">
-                    {item.capaianKompetensi}
-                  </td>
-                  <td className="border border-slate-900 py-2 px-3 text-slate-800 leading-snug">
-                    {item.catatan}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="bg-white font-bold border-t-2 border-slate-900">
-                <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider">
-                  JUMLAH NILAI :
-                </td>
-                <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm bg-white font-black text-slate-900">
-                  {totalPts}
-                </td>
-                <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-700 text-[10px]">
-                  Total akumulasi nilai seluruh mata pelajaran
-                </td>
-              </tr>
-              <tr className="bg-white font-bold border-t border-slate-900">
-                <td colSpan={5} className="border border-slate-900 py-2 px-3 text-right uppercase tracking-wider">
-                  RATA-RATA NILAI :
-                </td>
-                <td className="border border-slate-900 py-2 px-2 text-center font-mono text-sm bg-white font-black text-slate-900">
-                  {avgPts}
-                </td>
-                <td colSpan={2} className="border border-slate-900 py-2 px-3 text-slate-700 text-[10px]">
-                  Skala Penilaian: 0 - 100
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-
-        {/* B. KEHADIRAN & EKSTRAKURIKULER */}
-        <div className="no-print flex justify-end mb-1">
-          <button
-            type="button"
-            onClick={() => setPrintShowEkskul(!printShowEkskul)}
-            className={`inline-flex items-center gap-1 h-6 px-2 rounded-md border text-[10.5px] font-bold cursor-pointer transition-colors ${
-              printShowEkskul
-                ? 'bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-300'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs'
-            }`}
-            title={printShowEkskul ? 'Sembunyikan Ekstrakurikuler' : 'Tampilkan Ekstrakurikuler'}
-          >
-            {printShowEkskul ? <EyeOff size={11} /> : <Eye size={11} />}
-            <span>{printShowEkskul ? 'Sembunyikan Ekstrakurikuler' : 'Tampilkan Ekstrakurikuler'}</span>
-          </button>
-        </div>
-        <div className={`grid grid-cols-1 ${printShowEkskul ? 'sm:grid-cols-2' : ''} gap-4 mb-6`}>
-          {/* Kehadiran */}
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
-              B. REKAP KEHADIRAN TENGAH SEMESTER
-            </h3>
-            <table className="w-full text-[11px] border-collapse border border-slate-900">
-              <tbody>
-                <tr>
-                  <td className="border border-slate-900 py-1.5 px-3 font-medium">Sakit (S)</td>
-                  <td className="border border-slate-900 py-1.5 px-3 text-center font-mono w-24">
-                    {studentAttendance.sakit} hari
-                  </td>
-                </tr>
-                <tr>
-                  <td className="border border-slate-900 py-1.5 px-3 font-medium">Izin (I)</td>
-                  <td className="border border-slate-900 py-1.5 px-3 text-center font-mono">
-                    {studentAttendance.izin} hari
-                  </td>
-                </tr>
-                <tr>
-                  <td className="border border-slate-900 py-1.5 px-3 font-medium">Tanpa Keterangan (A)</td>
-                  <td className="border border-slate-900 py-1.5 px-3 text-center font-mono">
-                    {studentAttendance.alpa} hari
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          {/* Ekstrakurikuler */}
-          {printShowEkskul && (
-            <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
-                C. KEGIATAN EKSTRAKURIKULER
-              </h3>
-              <table className="w-full text-[11px] border-collapse border border-slate-900 bg-white">
-                <thead>
-                  <tr className="bg-white">
-                    <th className="border border-slate-900 py-1 px-2 text-left">Kegiatan</th>
-                    <th className="border border-slate-900 py-1 px-2 text-center w-20">Predikat</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {studentEkskul.length > 0 ? (
-                    studentEkskul.map((e, idx) => (
-                      <tr key={idx}>
-                        <td className="border border-slate-900 py-1 px-2">{e.jenisEkstrakurikuler}</td>
-                        <td className="border border-slate-900 py-1 px-2 text-center font-semibold">{e.predikat}</td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td className="border border-slate-900 py-1 px-2">Pramuka Siaga / Penggalang</td>
-                      <td className="border border-slate-900 py-1 px-2 text-center font-semibold">Baik</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+            </>
           )}
         </div>
 
-        {/* D. CATATAN & MOTIVASI WALI KELAS */}
-        <div className="mb-8">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
-            D. CATATAN WALI KELAS & SARAN PEMBINAAN
-          </h3>
-          <div className="border border-slate-900 p-3.5 rounded-sm min-h-[55px] text-xs leading-relaxed italic bg-white text-slate-800">
-            &ldquo;{studentNote}&rdquo;
-          </div>
-        </div>
+        {/* LEMBAR 2 (BILA ADA LANJUTAN MAPEL / MUATAN LOKAL): LANJUTAN TABEL NILAI + EKSKUL + KEHADIRAN + CATATAN + TTD */}
+        {hasPart2 && (
+          <div
+            className={`report-typography-scope report-paper-sheet bg-white shadow-2xs border border-slate-200 print:border-none print:shadow-none ${sheetMaxWClass} mx-auto printable-area text-slate-900 leading-normal scroll-smooth print:max-w-none print:w-full print-page-break print-last-sheet`}
+            style={{ fontFamily: reportFontCss, fontSize: printFontSize, lineHeight: printLineHeight }}
+          >
+            <ReportAcademicHeaderAndScores
+              student={currentStudent}
+              sekolah={db.sekolah}
+              selectedKelas={selectedKelas}
+              selectedFase={currentStudent?.fase || 'B'}
+              semester={selectedSemester}
+              studentScores={sortedStudentScores}
+              pagePart="part2"
+              reportTitle="LAPORAN HASIL BELAJAR TENGAH SEMESTER (PTS)"
+              semesterLabel={`Tengah Semester ${selectedSemester === 'Genap' || selectedSemester === '2' ? '2 (Genap)' : '1 (Ganjil)'}`}
+            />
 
-        {/* Tanda Tangan */}
-        <div className="grid grid-cols-3 gap-4 text-center text-xs mt-10 pt-4">
-          <div>
-            <p className="text-slate-600 mb-14">Mengetahui,<br />Orang Tua / Wali Murid</p>
-            <div className="border-b border-slate-900 w-40 mx-auto"></div>
-            <p className="mt-1 text-[11px] text-slate-500">( ............................................ )</p>
-          </div>
+            {printShowEkskul && (
+              <div className="mt-4">
+                <ReportExtracurricularTable studentEkskul={studentEkskul} minRows={5} />
+              </div>
+            )}
 
-          <div>
-            <p className="text-slate-600 mb-14">
-              Mengetahui,<br />Kepala Sekolah
-            </p>
-            <p className="font-bold underline text-slate-900">{db.sekolah.namaKepalaSekolah}</p>
-            <p className="text-[10px] text-slate-600 font-mono">NIP. {db.sekolah.nipKepalaSekolah || '-'}</p>
+            <ReportBottomSection
+              semester={selectedSemester}
+              student={currentStudent}
+              selectedKelas={selectedKelas}
+              sekolah={db.sekolah}
+              waliKelasGuru={waliKelasGuru}
+              catatanWaliKelas={studentNote}
+              kehadiran={studentAttendance}
+              hideKeputusan
+            />
           </div>
-
-          <div>
-            <p className="text-slate-600 mb-14">
-              {db.sekolah.tempatRapor || 'Balil'}, {db.sekolah.tanggalRapor || '23 Oktober 2026'}<br />
-              Wali Kelas {selectedKelas}
-            </p>
-            <p className="font-bold underline text-slate-900">{db.sekolah.waliKelas || 'Petrus Kasipmabin, S.Pd.'}</p>
-            <p className="text-[10px] text-slate-600 font-mono">NIP. {db.sekolah.nipWaliKelas || '-'}</p>
-          </div>
-        </div>
-      </div>
+        )}
       </div>
     </div>
   );

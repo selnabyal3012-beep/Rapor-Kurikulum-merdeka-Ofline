@@ -15,7 +15,6 @@ import {
   MapPin,
   Compass,
   Laptop,
-  Wifi,
   WifiOff,
   Download,
   ShieldCheck,
@@ -54,6 +53,7 @@ export const DashboardSection: React.FC = () => {
     setActiveMenu,
     setPrintTargetStudentId,
     syncAllData,
+    syncAndExportOfflineDirect,
     saveAllData,
     globalSaveStatus,
     lastSavedTime,
@@ -61,7 +61,6 @@ export const DashboardSection: React.FC = () => {
     showSaveNotification
   } = useApp();
   const {
-    isOnline,
     isOfflineReady,
     isStandaloneFile,
     isPreparingOffline,
@@ -295,7 +294,7 @@ export const DashboardSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Prominent Offline & Online Banner Card (Khusus Papua Pedalaman) */}
+      {/* Prominent Offline Banner Card (Khusus Papua Pedalaman) */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-5 text-white border border-indigo-800/50 shadow-lg relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
@@ -307,16 +306,9 @@ export const DashboardSection: React.FC = () => {
                 <span className="font-bold text-sm sm:text-base text-white flex items-center gap-1.5">
                   Mode Offline Khusus Papua Pedalaman (Buka Tanpa Internet)
                 </span>
-                {isOnline ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                    <Wifi size={11} /> Jaringan: ONLINE
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 animate-pulse">
-                    <WifiOff size={11} /> Jaringan: OFFLINE (Aktif Siap Pakai)
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                  <WifiOff size={11} /> Mode Offline Aktif (Tanpa Internet)
+                </span>
                 {(isOfflineReady || isStandaloneFile) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">
                     <CheckCircle2 size={11} /> {isStandaloneFile ? 'File Portabel Offline' : 'Cache Offline Siap'}
@@ -333,6 +325,15 @@ export const DashboardSection: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={syncAndExportOfflineDirect}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs rounded-xl transition-all shadow-md cursor-pointer"
+              title="Sinkronkan semua data & ekspor langsung ke Excel (.xlsx) tanpa internet"
+            >
+              <FileSpreadsheet size={15} />
+              <span>SINKRON &amp; EKSPOR EXCEL (OFFLINE)</span>
+            </button>
             {!isStandaloneFile && (
               <button
                 type="button"

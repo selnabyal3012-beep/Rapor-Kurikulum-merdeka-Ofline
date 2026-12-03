@@ -8,18 +8,17 @@ import {
   AlertTriangle,
   FileJson,
   FileSpreadsheet,
-  HardDrive,
   ShieldCheck,
   Check,
-  Cloud,
-  CloudUpload,
-  CloudDownload,
+  WifiOff,
   FileCode2,
   Copy,
   Eye,
-  EyeOff
+  EyeOff,
+  RotateCcw
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { usePWA } from '../../hooks/usePWA';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import {
   buildFullAppBundleHtml,
@@ -33,18 +32,20 @@ export const BackupRestoreSection: React.FC = () => {
     exportDatabaseJson,
     importDatabaseJson,
     resetDatabase,
-    cloudSyncStatus,
-    lastCloudSyncTime,
-    syncToCloudFirestore,
-    loadFromCloudFirestore,
-    firebaseUser,
-    loginWithGoogle
+    syncAndExportOfflineDirect,
+    showSaveNotification,
+    safetyBackupInfo,
+    restoreLatestSafetyBackup,
+    createManualSafetyBackup
   } = useApp();
+  const { isOfflineReady, isStandaloneFile, isPreparingOffline, prepareOfflineMode } = usePWA();
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [showHtmlCode, setShowHtmlCode] = useState(false);
   const [fullHtmlCode, setFullHtmlCode] = useState('');
   const [isBuildingHtml, setIsBuildingHtml] = useState(false);
   const [copiedHtml, setCopiedHtml] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [isRestoringSafety, setIsRestoringSafety] = useState(false);
 
   const handleDownloadFullAppHtml = async () => {
     try {
@@ -159,11 +160,42 @@ export const BackupRestoreSection: React.FC = () => {
   };
 
   const handleResetConfirm = () => {
-    if (confirm('PERINGATAN: Apakah Anda yakin ingin mereset seluruh database kembali ke data bawaan awal SD Negeri Balil? Seluruh perubahan baru akan diganti.')) {
-      resetDatabase();
-      setStatusMessage({ text: 'Database berhasil dikembalikan ke data awal bawaan!', type: 'success' });
-      setTimeout(() => setStatusMessage(null), 3000);
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
     }
+    resetDatabase();
+    setConfirmReset(false);
+    setStatusMessage({
+      text: 'Database dikembalikan ke data awal bawaan. Data siswa & nilai sebelumnya tetap aman di Auto-Backup.',
+      type: 'success'
+    });
+    setTimeout(() => setStatusMessage(null), 5000);
+  };
+
+  const handleRestoreSafetyBackup = async () => {
+    setIsRestoringSafety(true);
+    try {
+      const res = await restoreLatestSafetyBackup();
+      setStatusMessage({
+        text: res.message,
+        type: res.success ? 'success' : 'error'
+      });
+      setTimeout(() => setStatusMessage(null), 5000);
+    } finally {
+      setIsRestoringSafety(false);
+    }
+  };
+
+  const handleCreateSafetyPoint = async () => {
+    const ok = await createManualSafetyBackup();
+    setStatusMessage({
+      text: ok
+        ? 'Titik cadangan otomatis data siswa & nilai berhasil disimpan di IndexedDB + LocalStorage!'
+        : 'Belum ada data siswa/nilai untuk dicadangkan.',
+      type: ok ? 'success' : 'error'
+    });
+    setTimeout(() => setStatusMessage(null), 4000);
   };
 
   const backupItemList = [
@@ -253,80 +285,114 @@ export const BackupRestoreSection: React.FC = () => {
         templateLabel="Format Standar"
       />
 
-      {/* Cloud Firebase Firestore Sync Panel */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 rounded-2xl p-6 text-white shadow-xl border border-indigo-800/60 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-800/60 pb-4">
+      {/* Panel Mode Offline & Cadangan Flashdisk Lokal (Khusus Pedalaman Papua) */}
+      <div className="bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 rounded-2xl p-6 text-white shadow-xl border border-emerald-800/60 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-800/60 pb-4">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-gradient-to-br from-amber-400 via-orange-500 to-indigo-600 rounded-xl shadow-md shrink-0">
-              <Cloud size={24} className="text-white" />
+            <div className="p-3 bg-gradient-to-br from-amber-500 to-emerald-600 rounded-xl shadow-md shrink-0">
+              <WifiOff size={24} className="text-white" />
             </div>
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-400/30 mb-1">
-                <ShieldCheck size={12} /> Google Cloud Firebase Firestore
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 mb-1">
+                <ShieldCheck size={12} /> Mode Offline Papua Pedalaman Aktif
               </div>
               <h3 className="text-base sm:text-lg font-black text-white">
-                Sinkronisasi Cloud Database (Firebase)
+                Penyimpanan Lokal &amp; Cadangan Flashdisk (100% Tanpa Internet)
               </h3>
-              <p className="text-xs text-indigo-200">
-                Simpan &amp; cadangkan seluruh data sekolah ke server cloud Google Firebase Firestore. Data tetap tersimpan aman dan dapat dibuka dari perangkat mana saja.
+              <p className="text-xs text-emerald-100/90">
+                Seluruh data sekolah, siswa, nilai, TP, dan rapor disimpan langsung di perangkat laptop ini dan dapat dicadangkan ke flashdisk tanpa membutuhkan jaringan internet.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!firebaseUser && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={syncAndExportOfflineDirect}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs shadow-xs transition-all cursor-pointer"
+            >
+              <FileSpreadsheet size={13} />
+              <span>Sinkron &amp; Ekspor Excel (.xlsx)</span>
+            </button>
+            {!isStandaloneFile && (
               <button
+                type="button"
                 onClick={async () => {
-                  try {
-                    await loginWithGoogle();
-                  } catch (err: any) {
-                    setStatusMessage({
-                      text: err?.message || 'Gagal menghubungkan Akun Google Firebase.',
-                      type: 'error'
-                    });
-                    setTimeout(() => setStatusMessage(null), 4000);
-                  }
+                  const status = await prepareOfflineMode(true);
+                  showSaveNotification(
+                    status.swActive || status.cachedAssetsCount > 0 || status.isStandaloneFile
+                      ? 'Mode Offline & Cache lokal berhasil diaktifkan!'
+                      : 'Cache lokal disiapkan. Gunakan Unduh HTML Offline untuk salin ke flashdisk.'
+                  );
                 }}
-                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 font-bold text-[11px] shadow-xs transition-all cursor-pointer"
+                disabled={isPreparingOffline}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-60"
               >
-                <span>Hubungkan Google</span>
+                <RefreshCw size={13} className={isPreparingOffline ? 'animate-spin' : ''} />
+                <span>{isPreparingOffline ? 'Menyiapkan...' : 'Aktifkan Cache Offline'}</span>
               </button>
             )}
             <button
-              onClick={() => syncToCloudFirestore()}
-              disabled={cloudSyncStatus === 'syncing'}
-              title={cloudSyncStatus === 'syncing' ? 'Menyinkronkan ke Cloud...' : 'Unggah ke Cloud Firebase'}
-              aria-label="Unggah ke Cloud Firebase"
-              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+              type="button"
+              onClick={handleDownloadFullAppHtml}
+              disabled={isBuildingHtml}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-60"
             >
-              <CloudUpload size={13} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
-            </button>
-            <button
-              onClick={() => loadFromCloudFirestore()}
-              disabled={cloudSyncStatus === 'syncing'}
-              title="Pulihkan dari Cloud Firebase"
-              aria-label="Pulihkan dari Cloud Firebase"
-              className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400 shadow-xs transition-all cursor-pointer disabled:opacity-60"
-            >
-              <CloudDownload size={13} />
+              <FileCode2 size={13} />
+              <span>Unduh Offline (.html)</span>
             </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 bg-slate-900/80 border border-indigo-500/30 rounded-xl">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Project ID Firebase</span>
-            <span className="font-mono font-bold text-emerald-400">lucky-alpha-5xtlg</span>
-          </div>
-          <div className="p-3 bg-slate-900/80 border border-indigo-500/30 rounded-xl">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Database Region</span>
-            <span className="font-semibold text-white">asia-southeast1 (Enterprise)</span>
-          </div>
-          <div className="p-3 bg-slate-900/80 border border-indigo-500/30 rounded-xl">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Status Sinkronisasi Terakhir</span>
-            <span className="font-semibold text-amber-300">
-              {lastCloudSyncTime ? `Tersinkron pukul ${lastCloudSyncTime}` : 'Belum sinkron sesi ini'}
+          <div className="p-3 bg-slate-900/80 border border-emerald-500/30 rounded-xl">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Status Operasional</span>
+            <span className="font-bold text-emerald-400">
+              {isStandaloneFile ? 'Portabel Offline (.html)' : isOfflineReady ? 'Mode Offline Aktif' : 'Penyimpanan Lokal Siap'}
             </span>
+          </div>
+          <div className="p-3 bg-slate-900/80 border border-emerald-500/30 rounded-xl">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Lokasi Penyimpanan Data</span>
+            <span className="font-semibold text-white">Laptop Lokal (LocalStorage + IndexedDB)</span>
+          </div>
+          <div className="p-3 bg-slate-900/80 border border-emerald-500/30 rounded-xl">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Perlindungan Auto-Backup</span>
+            <span className="font-semibold text-amber-300">
+              {safetyBackupInfo
+                ? `${safetyBackupInfo.siswaCount} Siswa • ${safetyBackupInfo.filledNilaiCount} Nilai (${safetyBackupInfo.savedAt})`
+                : `${db.siswa.length} Siswa • Tersimpan Lokal`}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-800/50 text-xs">
+          <span className="text-emerald-100/90">
+            <strong>Brankas Perlindungan Data:</strong> Data siswa &amp; nilai otomatis dicadangkan berkala dan sebelum impor/hapus agar tidak hilang.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCreateSafetyPoint}
+              className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-emerald-500/40 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ShieldCheck size={13} />
+              <span>Simpan Titik Cadangan Aman</span>
+            </button>
+            {safetyBackupInfo && (
+              <button
+                type="button"
+                onClick={handleRestoreSafetyBackup}
+                disabled={isRestoringSafety}
+                className="h-8 px-3 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RotateCcw size={13} />
+                <span>
+                  {isRestoringSafety
+                    ? 'Memulihkan...'
+                    : `Pulihkan Data (${safetyBackupInfo.siswaCount} Siswa, ${safetyBackupInfo.filledNilaiCount} Nilai)`}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -432,14 +498,35 @@ export const BackupRestoreSection: React.FC = () => {
           </div>
 
           {/* Reset button at bottom */}
-          <div className="pt-6 border-t border-slate-100 flex items-center justify-between mt-4">
+          <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 mt-4">
             <span className="text-xs text-slate-500">Butuh kembali ke awal?</span>
-            <button
-              onClick={handleResetConfirm}
-              className="inline-flex items-center gap-1.5 px-4 py-2 border border-rose-300 hover:bg-rose-50 text-rose-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
-            >
-              <RefreshCw size={14} /> Reset ke Data Default Balil
-            </button>
+            <div className="flex items-center gap-2">
+              {confirmReset && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-3 py-2 border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetConfirm}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 border font-bold text-xs rounded-xl transition-colors cursor-pointer ${
+                  confirmReset
+                    ? 'border-red-700 bg-red-600 hover:bg-red-700 text-white'
+                    : 'border-rose-300 hover:bg-rose-50 text-rose-700'
+                }`}
+              >
+                <RefreshCw size={14} />
+                <span>
+                  {confirmReset
+                    ? 'Klik Sekali Lagi: Konfirmasi Reset Default'
+                    : 'Reset ke Data Default Balil'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

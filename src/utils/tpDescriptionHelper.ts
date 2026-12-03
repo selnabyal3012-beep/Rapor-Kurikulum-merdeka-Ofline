@@ -9,7 +9,7 @@ import {
 const FALLBACK_KKTP_RANGES: KktpRangeItem[] = [
   {
     id: 'sangat_baik',
-    min: 88,
+    min: 93,
     max: 100,
     predikat: 'Sangat Baik',
     labelPredikat: 'Sangat baik',
@@ -17,16 +17,16 @@ const FALLBACK_KKTP_RANGES: KktpRangeItem[] = [
   },
   {
     id: 'baik',
-    min: 74,
-    max: 87,
+    min: 84,
+    max: 92,
     predikat: 'Baik',
     labelPredikat: 'Baik',
     kalimatAwal: 'Menunjukkan penguasaan yang baik dalam'
   },
   {
     id: 'cukup',
-    min: 60,
-    max: 73,
+    min: 75,
+    max: 83,
     predikat: 'Cukup',
     labelPredikat: 'Cukup',
     kalimatAwal: 'Menunjukkan penguasaan yang cukup dalam'
@@ -34,12 +34,93 @@ const FALLBACK_KKTP_RANGES: KktpRangeItem[] = [
   {
     id: 'perlu_bimbingan',
     min: 0,
-    max: 59,
+    max: 74,
     predikat: 'Perlu Bimbingan',
     labelPredikat: 'Perlu bimbingan',
     kalimatAwal: 'Perlu bimbingan dalam'
   }
 ];
+
+/**
+ * Rumus standar rentang KKTP berbasis KKM:
+ *   - Perlu Bimbingan : 0 s.d. KKM - 1 (nilai di bawah KKM)
+ *   - Cukup           : KKM s.d. batas ketuntasan minimal (69 untuk KKM <= 65, atau KKM..KKM+4 untuk KKM >= 66)
+ *   - Baik            : Di atas batas Cukup hingga sebelum Sangat Baik (misal 70..87 untuk KKM 60/65)
+ *   - Sangat Baik     : Jenjang tertinggi hingga 100
+ */
+export function computeStandardKktpRangesForKkm(
+  kkm: number,
+  templateRanges?: KktpRangeItem[]
+): KktpRangeItem[] {
+  const k = Math.min(97, Math.max(10, Math.round(Number(kkm) || 75)));
+  const cukupMin = k;
+  const cukupMax =
+    k <= 65
+      ? 69
+      : Math.min(97, k + 2);
+  const baikMin = cukupMax + 1;
+  const sangatBaikMin = Math.min(
+    99,
+    Math.max(baikMin + 2, Math.floor((baikMin * 2 + 300) / 5))
+  );
+  const baikMax = sangatBaikMin - 1;
+
+  const templates =
+    templateRanges && templateRanges.length === 4 ? templateRanges : FALLBACK_KKTP_RANGES;
+  const findTpl = (id: KktpRangeItem['id']) =>
+    templates.find((r) => r.id === id) || FALLBACK_KKTP_RANGES.find((r) => r.id === id)!;
+
+  const sbTpl = findTpl('sangat_baik');
+  const bTpl = findTpl('baik');
+  const cTpl = findTpl('cukup');
+  const pbTpl = findTpl('perlu_bimbingan');
+
+  return [
+    {
+      ...sbTpl,
+      id: 'sangat_baik',
+      min: sangatBaikMin,
+      max: 100,
+      predikat: 'Sangat Baik'
+    },
+    {
+      ...bTpl,
+      id: 'baik',
+      min: baikMin,
+      max: baikMax,
+      predikat: 'Baik'
+    },
+    {
+      ...cTpl,
+      id: 'cukup',
+      min: cukupMin,
+      max: cukupMax,
+      predikat: 'Cukup'
+    },
+    {
+      ...pbTpl,
+      id: 'perlu_bimbingan',
+      min: 0,
+      max: Math.max(0, k - 1),
+      predikat: 'Perlu Bimbingan'
+    }
+  ];
+}
+
+export function resolveEffectiveKktpRanges(
+  kkmSettings?: KkmGlobalSettings,
+  subjectKkm?: number
+): KktpRangeItem[] {
+  const baseRanges =
+    kkmSettings?.kktpRanges && kkmSettings.kktpRanges.length > 0
+      ? kkmSettings.kktpRanges
+      : FALLBACK_KKTP_RANGES;
+  const useFormula = kkmSettings?.useKkmFormula !== false;
+  if (useFormula && typeof subjectKkm === 'number' && !Number.isNaN(subjectKkm) && subjectKkm > 0) {
+    return computeStandardKktpRangesForKkm(subjectKkm, baseRanges);
+  }
+  return baseRanges;
+}
 
 export function formatStudentCallName(namaSiswa?: string, namaPanggilan?: string): string {
   const nick = (namaPanggilan || '').trim();
@@ -55,11 +136,24 @@ export function formatStudentCallName(namaSiswa?: string, namaPanggilan?: string
 
 export function resolveKktpRangeForScore(
   nilai: number,
-  kktpRanges?: KktpRangeItem[]
+  kktpRanges?: KktpRangeItem[],
+  subjectKkm?: number,
+  kkmSettings?: KkmGlobalSettings
 ): KktpRangeItem {
-  const ranges = (kktpRanges && kktpRanges.length > 0 ? kktpRanges : FALLBACK_KKTP_RANGES)
-    .slice()
-    .sort((a, b) => b.min - a.min);
+  const templateRanges =
+    kktpRanges && kktpRanges.length > 0
+      ? kktpRanges
+      : kkmSettings?.kktpRanges && kkmSettings.kktpRanges.length > 0
+      ? kkmSettings.kktpRanges
+      : FALLBACK_KKTP_RANGES;
+
+  const useFormula = kkmSettings ? kkmSettings.useKkmFormula !== false : true;
+  const effectiveRanges =
+    useFormula && typeof subjectKkm === 'number' && !Number.isNaN(subjectKkm) && subjectKkm > 0
+      ? computeStandardKktpRangesForKkm(subjectKkm, templateRanges)
+      : templateRanges;
+
+  const ranges = effectiveRanges.slice().sort((a, b) => b.min - a.min);
   const clamped = Math.min(100, Math.max(0, Math.round(nilai)));
   const found = ranges.find((r) => clamped >= r.min && clamped <= r.max);
   if (found) return found;
@@ -70,21 +164,24 @@ export function buildKktpDescriptionSentence(
   scoreVal: number,
   phrase: string,
   kkmSettings?: KkmGlobalSettings,
-  callName?: string
+  callName?: string,
+  subjectKkm?: number
 ): string {
   const cleanPhrase = (phrase || '').trim().replace(/\.+$/, '');
   if (!cleanPhrase) return '';
 
   const useRangePredikat = kkmSettings?.deskripsiDenganRentangPredikat ?? true;
   const useNickname = kkmSettings?.deskripsiDiawaliNamaPanggilan ?? true;
-  const matchedRange = resolveKktpRangeForScore(scoreVal, kkmSettings?.kktpRanges);
+  const effectiveRanges = resolveEffectiveKktpRanges(kkmSettings, subjectKkm);
+  const matchedRange = resolveKktpRangeForScore(scoreVal, effectiveRanges, subjectKkm, kkmSettings);
 
   const cukupMin =
-    kkmSettings?.kktpRanges?.find((r) => r.id === 'cukup')?.min ?? 60;
+    effectiveRanges.find((r) => r.id === 'cukup')?.min ??
+    (typeof subjectKkm === 'number' && subjectKkm > 0 ? subjectKkm : 75);
 
   let prefix = useRangePredikat
     ? matchedRange.kalimatAwal.trim()
-    : scoreVal < cukupMin
+    : Math.round(scoreVal) < cukupMin
     ? 'Perlu bimbingan dalam'
     : 'Menguasai dalam';
 
@@ -94,6 +191,150 @@ export function buildKktpDescriptionSentence(
   }
 
   return `${prefix} ${cleanPhrase}.`;
+}
+
+/**
+ * 1. Redaksi khusus DESKRIPSI CAPAIAN TERTINGGI
+ * Menonjolkan keunggulan / pencapaian tertinggi peserta didik sesuai predikat KKM.
+ */
+export function buildHighestAchievementSentence(
+  scoreVal: number,
+  phrase: string,
+  kkmSettings?: KkmGlobalSettings,
+  callName?: string,
+  subjectKkm?: number
+): string {
+  const cleanPhrase = (phrase || '').trim().replace(/\.+$/, '');
+  if (!cleanPhrase) return '';
+
+  const useRangePredikat = kkmSettings?.deskripsiDenganRentangPredikat ?? true;
+  const useNickname = kkmSettings?.deskripsiDiawaliNamaPanggilan ?? true;
+  const effectiveRanges = resolveEffectiveKktpRanges(kkmSettings, subjectKkm);
+  const matchedRange = resolveKktpRangeForScore(scoreVal, effectiveRanges, subjectKkm, kkmSettings);
+  const cukupMin =
+    effectiveRanges.find((r) => r.id === 'cukup')?.min ??
+    (typeof subjectKkm === 'number' && subjectKkm > 0 ? subjectKkm : 75);
+
+  let clause: string;
+  if (!useRangePredikat) {
+    clause =
+      Math.round(scoreVal) < cukupMin
+        ? `capaian tertinggi masih memerlukan bimbingan dalam ${cleanPhrase}`
+        : `menonjol dengan penguasaan tertinggi dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'sangat_baik') {
+    clause = `unggul dengan capaian tertinggi yang sangat baik dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'baik') {
+    clause = `menonjol dengan capaian tertinggi yang baik dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'cukup') {
+    clause = `mencapai hasil tertinggi yang cukup dalam ${cleanPhrase}`;
+  } else {
+    clause = `pada capaian tertinggi masih memerlukan bimbingan dalam ${cleanPhrase}`;
+  }
+
+  if (useNickname && callName) {
+    return `${callName} ${clause}.`;
+  }
+  return `${clause.charAt(0).toUpperCase() + clause.slice(1)}.`;
+}
+
+/**
+ * 2. Redaksi khusus DESKRIPSI CAPAIAN TERENDAH
+ * Fokus pada kompetensi yang perlu diperkuat, ditingkatkan, atau dijaga konsistensinya.
+ */
+export function buildLowestAchievementSentence(
+  scoreVal: number,
+  phrase: string,
+  kkmSettings?: KkmGlobalSettings,
+  callName?: string,
+  subjectKkm?: number
+): string {
+  const cleanPhrase = (phrase || '').trim().replace(/\.+$/, '');
+  if (!cleanPhrase) return '';
+
+  const useRangePredikat = kkmSettings?.deskripsiDenganRentangPredikat ?? true;
+  const useNickname = kkmSettings?.deskripsiDiawaliNamaPanggilan ?? true;
+  const effectiveRanges = resolveEffectiveKktpRanges(kkmSettings, subjectKkm);
+  const matchedRange = resolveKktpRangeForScore(scoreVal, effectiveRanges, subjectKkm, kkmSettings);
+  const cukupMin =
+    effectiveRanges.find((r) => r.id === 'cukup')?.min ??
+    (typeof subjectKkm === 'number' && subjectKkm > 0 ? subjectKkm : 75);
+
+  let clause: string;
+  if (!useRangePredikat) {
+    clause =
+      Math.round(scoreVal) < cukupMin
+        ? `perlu pendampingan dan latihan lebih intensif dalam ${cleanPhrase}`
+        : `masih dapat lebih ditingkatkan ketelitiannya dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'sangat_baik') {
+    clause = `perlu menjaga konsistensi dan memperdalam penerapan dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'baik') {
+    clause = `masih dapat mengoptimalkan lagi ketelitian dan pendalaman dalam ${cleanPhrase}`;
+  } else if (matchedRange.id === 'cukup') {
+    clause = `perlu berlatih lebih rutin untuk meningkatkan penguasaan dalam ${cleanPhrase}`;
+  } else {
+    clause = `perlu bimbingan dan pendampingan khusus dalam ${cleanPhrase}`;
+  }
+
+  if (useNickname && callName) {
+    return `${callName} ${clause}.`;
+  }
+  return `${clause.charAt(0).toUpperCase() + clause.slice(1)}.`;
+}
+
+/**
+ * 3. Redaksi khusus DESKRIPSI RAPOR (OTOMATIS)
+ * Kalimat resmi rapor yang merangkum capaian keseluruhan (berbasis predikat KKM Nilai Akhir)
+ * serta aspek penguatan dengan susunan kalimat yang berbeda dari Capaian Tertinggi & Terendah.
+ */
+export function buildFinalReportDescriptionSentence(
+  overallScore: number,
+  highestPhrase: string,
+  lowestScore: number,
+  lowestPhrase: string,
+  kkmSettings?: KkmGlobalSettings,
+  callName?: string,
+  subjectKkm?: number
+): string {
+  const cleanHigh = (highestPhrase || '').trim().replace(/\.+$/, '');
+  const cleanLow = (lowestPhrase || '').trim().replace(/\.+$/, '');
+  if (!cleanHigh) return '';
+
+  const opening = buildKktpDescriptionSentence(
+    overallScore,
+    cleanHigh,
+    kkmSettings,
+    callName,
+    subjectKkm
+  ).replace(/\.+$/, '');
+
+  if (!cleanLow || cleanLow.toLowerCase() === cleanHigh.toLowerCase()) {
+    return `${opening}.`;
+  }
+
+  const useRangePredikat = kkmSettings?.deskripsiDenganRentangPredikat ?? true;
+  const effectiveRanges = resolveEffectiveKktpRanges(kkmSettings, subjectKkm);
+  const lowRange = resolveKktpRangeForScore(lowestScore, effectiveRanges, subjectKkm, kkmSettings);
+  const cukupMin =
+    effectiveRanges.find((r) => r.id === 'cukup')?.min ??
+    (typeof subjectKkm === 'number' && subjectKkm > 0 ? subjectKkm : 75);
+
+  let tailConnector: string;
+  if (!useRangePredikat) {
+    tailConnector =
+      Math.round(lowestScore) < cukupMin
+        ? `, namun masih memerlukan penguatan dalam ${cleanLow}.`
+        : `, serta terus memantapkan keterampilan dalam ${cleanLow}.`;
+  } else if (lowRange.id === 'sangat_baik') {
+    tailConnector = `, serta semakin terampil menerapkan pengetahuan dalam ${cleanLow}.`;
+  } else if (lowRange.id === 'baik') {
+    tailConnector = `, dan terus memantapkan pemahaman dalam ${cleanLow}.`;
+  } else if (lowRange.id === 'cukup') {
+    tailConnector = `, namun masih perlu ditingkatkan penguasaannya dalam ${cleanLow}.`;
+  } else {
+    tailConnector = `, serta perlu pendampingan lebih lanjut dalam ${cleanLow}.`;
+  }
+
+  return `${opening}${tailConnector}`;
 }
 
 /**
@@ -164,8 +405,27 @@ export function isPancasilaSubjectName(mapelName: string): boolean {
     n === 'ppkn' ||
     n === 'pkn' ||
     n.includes('pendidikan pancasila') ||
-    n.includes('pancasila dan kewarganegaraan')
+    n.includes('pancasila dan kewarganegaraan') ||
+    n.includes('pendidikan kewarganegaraan') ||
+    n.includes('pend. pancasila') ||
+    /\b(ppkn|pkn)\b/.test(n)
   );
+}
+
+export function normalizeSemesterKey(sem?: string): 'Ganjil' | 'Genap' | '' {
+  const s = (sem || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === '1' || s === 'i' || s.includes('ganjil')) return 'Ganjil';
+  if (s === '2' || s === 'ii' || s.includes('genap')) return 'Genap';
+  return '';
+}
+
+export function matchesSemester(a?: string, b?: string): boolean {
+  if (!a || !b) return a === b;
+  const na = normalizeSemesterKey(a);
+  const nb = normalizeSemesterKey(b);
+  if (na && nb) return na === nb;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 export function isPjokSubjectName(mapelName: string): boolean {
@@ -382,6 +642,31 @@ export function getMatchedTpsForSubjectAndStudent(
   });
 }
 
+export function hasLegacyGenericDescription(score?: {
+  deskripsiRapor?: string;
+  deskripsiTercapai?: string;
+  deskripsiPerluPeningkatan?: string;
+}): boolean {
+  if (!score) return false;
+  const combined = [
+    score.deskripsiRapor || '',
+    score.deskripsiTercapai || '',
+    score.deskripsiPerluPeningkatan || ''
+  ]
+    .join(' ')
+    .toLowerCase();
+  if (!combined.trim()) return false;
+  return (
+    combined.includes('tujuan pembelajaran ') ||
+    combined.includes('menerapkan serta mempraktikkan materi') ||
+    combined.includes('dalam aktivitas belajar sehari-hari') ||
+    combined.includes('materi inti pembelajaran') ||
+    combined.includes('keterampilan dasar pembelajaran') ||
+    (combined.includes('menguasai lingkup materi ') && combined.includes(' pada ')) ||
+    (combined.includes('menerapkan konsep pembelajaran ') && combined.includes('latihan soal sehari-hari'))
+  );
+}
+
 /**
  * Generates official Kurikulum Merdeka report card descriptions dynamically
  * linked to the active Tujuan Pembelajaran (TP) for a specific subject and class.
@@ -394,22 +679,43 @@ export function generateReportDescriptionFromTP(
   namaSiswa?: string,
   agamaSiswa?: string,
   kkmSettings?: KkmGlobalSettings,
-  studentNickname?: string
+  studentNickname?: string,
+  subjectKkm?: number
 ): TpDescriptionResult {
   const matchedTps = getMatchedTpsForSubjectAndStudent(mapelName, kelas, allTPs, agamaSiswa);
   const linkedTpKodes = matchedTps.map((tp) => tp.kodeTp);
   const callName = formatStudentCallName(namaSiswa, studentNickname);
 
-  // If no TP exists yet for this class, fallback to clean subject-based phrases
+  // If no TP exists yet for this class, fallback cleanly without embedding the subject name
   if (matchedTps.length === 0) {
-    const genericTp1 = `memahami materi inti pembelajaran ${mapelName}`;
-    const genericTp2 = `mempraktikkan keterampilan dasar pembelajaran ${mapelName}`;
-    const tercapai = buildKktpDescriptionSentence(nilaiAkhir, genericTp1, kkmSettings, callName);
-    const perlu = buildKktpDescriptionSentence(nilaiAkhir, genericTp2, kkmSettings, callName);
-    const perluNoName = buildKktpDescriptionSentence(nilaiAkhir, genericTp2, kkmSettings, undefined);
+    const genericTp1 = 'memahami dan menguasai kompetensi tujuan pembelajaran yang ditetapkan';
+    const genericTp2 = 'mempraktikkan keterampilan sesuai tujuan pembelajaran secara konsisten';
+    const tercapai = buildHighestAchievementSentence(
+      nilaiAkhir,
+      genericTp1,
+      kkmSettings,
+      callName,
+      subjectKkm
+    );
+    const perlu = buildLowestAchievementSentence(
+      nilaiAkhir,
+      genericTp2,
+      kkmSettings,
+      callName,
+      subjectKkm
+    );
+    const deskripsiRapor = buildFinalReportDescriptionSentence(
+      nilaiAkhir,
+      genericTp1,
+      nilaiAkhir,
+      genericTp2,
+      kkmSettings,
+      callName,
+      subjectKkm
+    );
 
     return {
-      deskripsiRapor: `${tercapai} ${perluNoName}`.trim(),
+      deskripsiRapor,
       deskripsiTercapai: tercapai,
       deskripsiPerluPeningkatan: perlu,
       linkedTpKodes: [],
@@ -418,22 +724,38 @@ export function generateReportDescriptionFromTP(
   }
 
   const phrase1 = cleanTpPhrase(matchedTps[0].tujuanPembelajaran);
-  const phrase2 = matchedTps[1]
-    ? cleanTpPhrase(matchedTps[1].tujuanPembelajaran)
-    : matchedTps.length > 2
-    ? cleanTpPhrase(matchedTps[2].tujuanPembelajaran)
-    : '';
+  const distinctSecondTp = matchedTps.find((tp, idx) => {
+    if (idx === 0) return false;
+    const cleaned = cleanTpPhrase(tp.tujuanPembelajaran);
+    return Boolean(cleaned) && cleaned.toLowerCase() !== phrase1.toLowerCase();
+  });
+  const phrase2 = distinctSecondTp
+    ? cleanTpPhrase(distinctSecondTp.tujuanPembelajaran)
+    : phrase1;
 
-  const deskripsiTercapai = buildKktpDescriptionSentence(nilaiAkhir, phrase1, kkmSettings, callName);
-  const deskripsiPerluPeningkatan = phrase2
-    ? buildKktpDescriptionSentence(nilaiAkhir, phrase2, kkmSettings, callName)
-    : '';
-  const deskripsiPerluNoName = phrase2
-    ? buildKktpDescriptionSentence(nilaiAkhir, phrase2, kkmSettings, undefined)
-    : '';
-  const deskripsiRapor = deskripsiPerluNoName
-    ? `${deskripsiTercapai} ${deskripsiPerluNoName}`
-    : deskripsiTercapai;
+  const deskripsiTercapai = buildHighestAchievementSentence(
+    nilaiAkhir,
+    phrase1,
+    kkmSettings,
+    callName,
+    subjectKkm
+  );
+  const deskripsiPerluPeningkatan = buildLowestAchievementSentence(
+    nilaiAkhir,
+    phrase2,
+    kkmSettings,
+    callName,
+    subjectKkm
+  );
+  const deskripsiRapor = buildFinalReportDescriptionSentence(
+    nilaiAkhir,
+    phrase1,
+    nilaiAkhir,
+    phrase2,
+    kkmSettings,
+    callName,
+    subjectKkm
+  );
 
   return {
     deskripsiRapor,
@@ -468,16 +790,20 @@ export function getNamaPelajaranAgama(baseMapelName: string, agama?: string): st
 
 export function getPredikatFromScore(
   nilai: number,
-  kktpRanges?: KktpRangeItem[]
+  kktpRanges?: KktpRangeItem[],
+  subjectKkm?: number,
+  kkmSettings?: KkmGlobalSettings
 ): 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Bimbingan' {
-  return resolveKktpRangeForScore(nilai, kktpRanges).predikat;
+  return resolveKktpRangeForScore(nilai, kktpRanges, subjectKkm, kkmSettings).predikat;
 }
 
 export function getCapaianFromScore(
   nilai: number,
-  kktpRanges?: KktpRangeItem[]
+  kktpRanges?: KktpRangeItem[],
+  subjectKkm?: number,
+  kkmSettings?: KkmGlobalSettings
 ): 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Pendampingan' {
-  const predikat = resolveKktpRangeForScore(nilai, kktpRanges).predikat;
+  const predikat = resolveKktpRangeForScore(nilai, kktpRanges, subjectKkm, kkmSettings).predikat;
   if (predikat === 'Perlu Bimbingan') return 'Perlu Pendampingan';
   return predikat;
 }
@@ -523,6 +849,7 @@ export const LM_COLUMN_KEYS = [
 ] as const;
 
 export interface KurikulumMerdekaScoreInput {
+  kkm?: number;
   tpScores?: Record<string, number | undefined>;
   lmScores?: Record<string, number | undefined>;
   sasNonTes?: number;
@@ -556,11 +883,23 @@ export function extractTpSlotIndex(kodeTp?: string): number | null {
 
 export function resolveTpSlots(matchedTps: LearningObjective[]): (LearningObjective | undefined)[] {
   const slots: (LearningObjective | undefined)[] = Array(TP_COLUMN_KEYS.length).fill(undefined);
+  if (matchedTps.length === 0) return slots;
+
+  const parsedIndices = matchedTps.map((tp) => extractTpSlotIndex(tp.kodeTp));
+  const validNums = parsedIndices.filter((n): n is number => n !== null);
+  const hasSlotOne = validNums.includes(0);
+  const minValid = validNums.length > 0 ? Math.min(...validNums) : 0;
+  // Jika kode TP menggunakan penomoran katalog global (mis. TP003-TP004 MTK, TP007 PKN, TP009 PJOK),
+  // geser agar tetap menempati kolom TP 1, TP 2, dst. pada mata pelajaran tersebut.
+  const isGlobalCatalogSequence = validNums.length > 0 && !hasSlotOne && minValid >= matchedTps.length;
+
   const leftovers: LearningObjective[] = [];
 
-  matchedTps.forEach((tp) => {
-    const slotIdx = extractTpSlotIndex(tp.kodeTp);
-    if (slotIdx !== null && !slots[slotIdx]) {
+  matchedTps.forEach((tp, idx) => {
+    const rawSlotIdx = parsedIndices[idx];
+    const slotIdx =
+      rawSlotIdx !== null && isGlobalCatalogSequence ? rawSlotIdx - minValid : rawSlotIdx;
+    if (slotIdx !== null && slotIdx >= 0 && slotIdx < TP_COLUMN_KEYS.length && !slots[slotIdx]) {
       slots[slotIdx] = tp;
     } else {
       leftovers.push(tp);
@@ -583,7 +922,8 @@ export function calculateKurikulumMerdekaScores(
   mapelName: string,
   lingkupMateriTitles?: Record<string, string>,
   kkmSettings?: KkmGlobalSettings,
-  studentCallName?: string
+  studentCallName?: string,
+  subjectKkm?: number
 ): {
   naSumatifTp: number | undefined;
   naSumatifLm: number | undefined;
@@ -596,6 +936,7 @@ export function calculateKurikulumMerdekaScores(
   deskripsiPerluPeningkatan: string;
   deskripsiRapor: string;
 } {
+  const effectiveSubjectKkm = subjectKkm ?? score.kkm;
   const tpEntries: { key: string; idx: number; val: number }[] = [];
   TP_COLUMN_KEYS.forEach((key, idx) => {
     const raw = score.tpScores?.[key];
@@ -692,44 +1033,73 @@ export function calculateKurikulumMerdekaScores(
       lowest = distinctTp || tpEntries[tpEntries.length - 1];
     }
 
-    const resolveTpPhrase = (entry: { idx: number }) => {
-      const tpObj = tpSlots[entry.idx] || matchedTps[entry.idx];
+    const resolveTpPhrase = (entry: { idx: number }, excludedPhrase?: string): string => {
+      const tpObj = tpSlots[entry.idx];
       if (tpObj?.tujuanPembelajaran) {
-        return cleanTpPhrase(tpObj.tujuanPembelajaran);
+        const candidate = cleanTpPhrase(tpObj.tujuanPembelajaran);
+        if (!excludedPhrase || candidate.toLowerCase() !== excludedPhrase.toLowerCase()) {
+          return candidate;
+        }
       }
-      return `menguasai tujuan pembelajaran ${entry.idx + 1} pada ${mapelName}`;
+      if (matchedTps.length > 0) {
+        const distinctTp = excludedPhrase
+          ? matchedTps.find(
+              (t) => cleanTpPhrase(t.tujuanPembelajaran).toLowerCase() !== excludedPhrase.toLowerCase()
+            )
+          : matchedTps[entry.idx % matchedTps.length] || matchedTps[0];
+        if (distinctTp?.tujuanPembelajaran) {
+          return cleanTpPhrase(distinctTp.tujuanPembelajaran);
+        }
+        const singleTp = matchedTps[0]?.tujuanPembelajaran;
+        if (singleTp) {
+          return cleanTpPhrase(singleTp);
+        }
+      }
+      if (excludedPhrase) {
+        if (lmEntries.length > 0) {
+          const sortedLm = [...lmEntries].sort((a, b) => a.val - b.val);
+          const lmName = lingkupMateriTitles?.[sortedLm[0].key];
+          if (lmName && lmName.trim()) {
+            return `memahami lingkup materi ${lmName.trim()}`;
+          }
+        }
+        return 'mempraktikkan keterampilan sesuai tujuan pembelajaran secara konsisten';
+      }
+      return 'memahami dan menguasai kompetensi tujuan pembelajaran yang ditetapkan';
     };
 
     const highestPhrase = resolveTpPhrase(highest);
-    const lowestPhrase = resolveTpPhrase(lowest);
+    const lowestPhrase = resolveTpPhrase(lowest, highestPhrase);
+    const topEvalScore = nilaiAkhir > 0 ? Math.max(highest.val, nilaiAkhir) : highest.val;
+    const bottomEvalScore =
+      nilaiAkhir > 0 && lowest.val === highest.val
+        ? Math.max(lowest.val, nilaiAkhir)
+        : lowest.val;
+    const overallReportScore = nilaiAkhir > 0 ? nilaiAkhir : topEvalScore;
 
-    deskripsiTercapai = buildKktpDescriptionSentence(
-      highest.val,
+    deskripsiTercapai = buildHighestAchievementSentence(
+      topEvalScore,
       highestPhrase,
       kkmSettings,
-      studentCallName
+      studentCallName,
+      effectiveSubjectKkm
     );
-    deskripsiPerluPeningkatan = buildKktpDescriptionSentence(
-      lowest.val,
+    deskripsiPerluPeningkatan = buildLowestAchievementSentence(
+      bottomEvalScore,
       lowestPhrase,
       kkmSettings,
-      studentCallName
+      studentCallName,
+      effectiveSubjectKkm
     );
-
-    const hasSecondClause =
-      tpEntries.length > 1 && highest.key !== lowest.key && highestPhrase !== lowestPhrase;
-
-    if (hasSecondClause) {
-      const lowestWithoutName = buildKktpDescriptionSentence(
-        lowest.val,
-        lowestPhrase,
-        kkmSettings,
-        undefined
-      );
-      deskripsiRapor = `${deskripsiTercapai} ${lowestWithoutName}`;
-    } else {
-      deskripsiRapor = deskripsiTercapai;
-    }
+    deskripsiRapor = buildFinalReportDescriptionSentence(
+      overallReportScore,
+      highestPhrase,
+      bottomEvalScore,
+      lowestPhrase,
+      kkmSettings,
+      studentCallName,
+      effectiveSubjectKkm
+    );
   } else if (lmEntries.length > 0) {
     let highestLm = lmEntries[0];
     let lowestLm = lmEntries[0];
@@ -738,41 +1108,63 @@ export function calculateKurikulumMerdekaScores(
       if (entry.val < lowestLm.val) lowestLm = entry;
     });
 
-    const resolveLmPhrase = (entry: { key: string; idx: number }) => {
+    const resolveLmPhrase = (entry: { key: string; idx: number }, excludedPhrase?: string) => {
       const lmName = lingkupMateriTitles?.[entry.key];
-      if (lmName && lmName.trim()) {
-        return `memahami lingkup materi ${lmName.trim()}`;
+      const candidate =
+        lmName && lmName.trim()
+          ? `memahami lingkup materi ${lmName.trim()}`
+          : matchedTps[entry.idx % Math.max(1, matchedTps.length)]?.tujuanPembelajaran
+          ? cleanTpPhrase(matchedTps[entry.idx % matchedTps.length].tujuanPembelajaran)
+          : `menguasai kompetensi lingkup materi ${entry.idx + 1}`;
+      if (excludedPhrase && candidate.toLowerCase() === excludedPhrase.toLowerCase()) {
+        if (matchedTps.length > 0) {
+          const altTp = matchedTps.find(
+            (t) => cleanTpPhrase(t.tujuanPembelajaran).toLowerCase() !== excludedPhrase.toLowerCase()
+          );
+          if (altTp?.tujuanPembelajaran) {
+            return cleanTpPhrase(altTp.tujuanPembelajaran);
+          }
+          if (matchedTps[0]?.tujuanPembelajaran) {
+            return cleanTpPhrase(matchedTps[0].tujuanPembelajaran);
+          }
+        }
+        return 'menerapkan pemahaman konsep sesuai tujuan pembelajaran dalam latihan sehari-hari';
       }
-      return `menguasai lingkup materi ${entry.idx + 1} pada ${mapelName}`;
+      return candidate;
     };
 
     const highLmPhrase = resolveLmPhrase(highestLm);
-    const lowLmPhrase = resolveLmPhrase(lowestLm);
+    const lowLmPhrase = resolveLmPhrase(lowestLm, highLmPhrase);
+    const topLmEval = nilaiAkhir > 0 ? Math.max(highestLm.val, nilaiAkhir) : highestLm.val;
+    const bottomLmEval =
+      nilaiAkhir > 0 && lowestLm.val === highestLm.val
+        ? Math.max(lowestLm.val, nilaiAkhir)
+        : lowestLm.val;
+    const overallReportScore = nilaiAkhir > 0 ? nilaiAkhir : topLmEval;
 
-    deskripsiTercapai = buildKktpDescriptionSentence(
-      highestLm.val,
+    deskripsiTercapai = buildHighestAchievementSentence(
+      topLmEval,
       highLmPhrase,
       kkmSettings,
-      studentCallName
+      studentCallName,
+      effectiveSubjectKkm
     );
-    deskripsiPerluPeningkatan = buildKktpDescriptionSentence(
-      lowestLm.val,
+    deskripsiPerluPeningkatan = buildLowestAchievementSentence(
+      bottomLmEval,
       lowLmPhrase,
       kkmSettings,
-      studentCallName
+      studentCallName,
+      effectiveSubjectKkm
     );
-
-    if (lmEntries.length > 1 && highestLm.key !== lowestLm.key && highLmPhrase !== lowLmPhrase) {
-      const lowWithoutName = buildKktpDescriptionSentence(
-        lowestLm.val,
-        lowLmPhrase,
-        kkmSettings,
-        undefined
-      );
-      deskripsiRapor = `${deskripsiTercapai} ${lowWithoutName}`;
-    } else {
-      deskripsiRapor = deskripsiTercapai;
-    }
+    deskripsiRapor = buildFinalReportDescriptionSentence(
+      overallReportScore,
+      highLmPhrase,
+      bottomLmEval,
+      lowLmPhrase,
+      kkmSettings,
+      studentCallName,
+      effectiveSubjectKkm
+    );
   }
 
   return {

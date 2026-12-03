@@ -18,17 +18,19 @@ setLogLevel('silent');
 // Initialize Firebase App safely (avoids duplicate app errors during reloads)
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Initialize Firestore with automatic transport detection (WebChannel by default,
-// auto-falling back to long-polling only behind restrictive proxies/firewalls).
+// Initialize Firestore using XHR transport (useFetchStreams: false avoids
+// WebChannel FetchXmlHttpFactory AbortController AbortError on channel teardown/proxy probe)
+// with automatic long-polling fallback behind restrictive proxies/firewalls.
 function initDb(): Firestore {
   const databaseId =
     (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
     'ai-studio-raporkurikulumme-7cd44f1c-9dd1-42e8-840a-bffb4e947caa';
 
-  const settings: FirestoreSettings = {
+  const settings = {
     experimentalAutoDetectLongPolling: true,
     ignoreUndefinedProperties: true,
-  };
+    useFetchStreams: false,
+  } as FirestoreSettings & { useFetchStreams?: boolean };
 
   try {
     return initializeFirestore(app, settings, databaseId);
@@ -39,54 +41,12 @@ function initDb(): Firestore {
 
 export const db = initDb();
 
-export const WORKSPACE_SCOPES = [
-  'https://www.googleapis.com/auth/drive',
-  'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/drive.readonly',
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/spreadsheets.readonly',
-] as const;
-
 // Initialize Firebase Authentication
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-WORKSPACE_SCOPES.forEach((scope) => {
-  googleProvider.addScope(scope);
-});
 googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
-
-// In-memory OAuth access token cache ONLY (never stored in localStorage/sessionStorage)
-let isSigningIn = false;
-let cachedAccessToken: string | null = null;
-
-export function getAccessToken(): string | null {
-  return cachedAccessToken;
-}
-
-export function clearAccessToken(): void {
-  cachedAccessToken = null;
-}
-
-export function initWorkspaceAuth(
-  onAuthSuccess?: (user: import('firebase/auth').User, token: string) => void,
-  onAuthFailure?: (user: import('firebase/auth').User | null) => void
-) {
-  return auth.onAuthStateChanged((user) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.(user);
-      }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.(null);
-    }
-  });
-}
 
 export enum OperationType {
   CREATE = 'create',
@@ -154,17 +114,25 @@ export async function testFirestoreConnection(): Promise<boolean> {
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await Promise.race<'ok' | 'timeout'>([
-      getDocFromServer(doc(db, 'test', 'connection')).then(() => 'ok' as const),
-      new Promise<'timeout'>((resolve) => {
-        timeoutId = setTimeout(() => resolve('timeout'), 15000);
-      }),
+    const checkPromise = getDocFromServer(doc(db, 'test', 'connection'))
+      .then(() => 'ok' as const)
+      .catch((error) => {
+        if (error instanceof Error && error.message.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration.');
+        }
+        return 'error' as const;
+      });
+
+    const timeoutPromise = new Promise<'timeout'>((resolve) => {
+      timeoutId = setTimeout(() => resolve('timeout'), 15000);
+    });
+
+    const result = await Promise.race<'ok' | 'timeout' | 'error'>([
+      checkPromise,
+      timeoutPromise,
     ]);
     return result === 'ok';
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+  } catch {
     return false;
   } finally {
     if (timeoutId !== undefined) {
@@ -187,15 +155,10 @@ function normalizePopupAuthError(err: unknown): Error {
   return new Error('Gagal masuk dengan akun Google.');
 }
 
-// Google Sign-In Helper (also caches Google Workspace OAuth access token in memory)
+// Standard Google Sign-In Helper (Firebase Auth only, no Google Drive/Sheets scopes)
 export async function signInWithGoogle() {
   try {
-    isSigningIn = true;
     const result = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      cachedAccessToken = credential.accessToken;
-    }
     return result.user;
   } catch (err) {
     if (isPopupCancelError(err)) {
@@ -203,42 +166,12 @@ export async function signInWithGoogle() {
     }
     console.warn('Google Sign-In note:', err);
     throw normalizePopupAuthError(err);
-  } finally {
-    isSigningIn = false;
-  }
-}
-
-export async function googleSignInWithWorkspace() {
-  try {
-    isSigningIn = true;
-    const provider = new GoogleAuthProvider();
-    WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
-    provider.setCustomParameters({ prompt: 'select_account' });
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Token akses Google Sheets & Drive tidak diterima. Silakan coba masuk kembali dan setujui izin akses.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return {
-      user: result.user,
-      accessToken: cachedAccessToken,
-    };
-  } catch (err) {
-    if (isPopupCancelError(err)) {
-      return null;
-    }
-    console.warn('Google Workspace Sign-In note:', err);
-    throw normalizePopupAuthError(err);
-  } finally {
-    isSigningIn = false;
   }
 }
 
 // Sign-Out Helper
 export async function signOutFirebase() {
   try {
-    cachedAccessToken = null;
     await fbSignOut(auth);
   } catch (err) {
     console.error('Firebase Sign-Out Error:', err);

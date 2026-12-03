@@ -11,7 +11,6 @@ import {
   Award,
   Sparkles,
   BookOpenCheck,
-  Wifi,
   WifiOff,
   Download,
   Share2,
@@ -27,17 +26,15 @@ import {
   Eye,
   SlidersHorizontal,
   EyeOff,
-  Cloud,
-  CloudUpload,
   Sun,
   Moon,
   Type,
   Settings,
-  FileSpreadsheet,
   Users,
   X,
   Trash2,
-  Printer
+  Printer,
+  FileSpreadsheet
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { usePWA } from '../hooks/usePWA';
@@ -51,7 +48,7 @@ import { SaveStatusIndicator } from './common/SaveStatusIndicator';
 import { PWAInstallButton } from './common/PWAInstallControl';
 
 export const Header: React.FC = () => {
-  const { isOnline, isOfflineReady } = usePWA();
+  const { isOfflineReady, isStandaloneFile, isPreparingOffline, prepareOfflineMode } = usePWA();
   const {
     db,
     selectedKelas,
@@ -72,6 +69,7 @@ export const Header: React.FC = () => {
     isMobileDrawerOpen,
     setIsMobileDrawerOpen,
     syncAllData,
+    syncAndExportOfflineDirect,
     saveAllData,
     globalSaveStatus,
     lastSavedTime,
@@ -80,15 +78,12 @@ export const Header: React.FC = () => {
     openClearDataModal,
     actionToolbarMode,
     setActionToolbarMode,
-    firebaseUser,
-    cloudSyncStatus,
-    syncToCloudFirestore,
-    lastCloudSyncTime,
     themeMode,
     setThemeMode,
     uiFontSize,
     setUiFontSize,
-    uiFontScalePercent
+    uiFontScalePercent,
+    showSaveNotification
   } = useApp();
 
   const [showDevModal, setShowDevModal] = useState(false);
@@ -251,45 +246,25 @@ export const Header: React.FC = () => {
               />
             </div>
 
-            {/* Tombol Cloud Sync Firebase Firestore */}
-            <button
-              onClick={() => syncToCloudFirestore()}
-              disabled={cloudSyncStatus === 'syncing'}
-              title={
-                cloudSyncStatus === 'syncing'
-                  ? 'Menyinkronkan ke Cloud Firebase Firestore...'
-                  : lastCloudSyncTime
-                  ? `Sinkronkan ke Cloud Firebase Firestore (Terakhir: ${lastCloudSyncTime})`
-                  : 'Sinkronkan data ke Cloud Firebase Firestore'
-              }
-              aria-label="Sinkronisasi Cloud"
-              className={`w-7 h-7 inline-flex items-center justify-center rounded-lg transition-all shadow-xs cursor-pointer border active:scale-95 disabled:opacity-60 ${
-                cloudSyncStatus === 'synced'
-                  ? 'bg-cyan-700 hover:bg-cyan-600 text-white border-cyan-400'
-                  : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400'
-              }`}
-            >
-              <CloudUpload size={14} className={cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''} />
-            </button>
-
-            {/* Tombol Pintas Google Sheets */}
-            <button
-              onClick={() => setActiveMenu('google_sheets')}
-              title="Buka Integrasi Google Sheets & Google Drive (Impor / Ekspor Data)"
-              aria-label="Google Sheets"
-              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white transition-all shadow-xs cursor-pointer border border-emerald-400 active:scale-95"
-            >
-              <FileSpreadsheet size={14} className="text-emerald-200" />
-            </button>
-
-            {/* Tombol Sinkronkan Hubungan Semua Data */}
+            {/* Tombol Sinkronkan Hubungan Semua Data (Offline) */}
             <button
               onClick={() => syncAllData()}
-              title="Hubungkan & Sinkronkan Semua Data yang Relevan (Sekolah, Siswa, Nilai, Agama, Rapor, Kepala Sekolah, Wali Kelas)"
+              title="Sinkronkan & Hubungkan Semua Data Secara Lokal (100% Offline)"
               aria-label="Sinkronkan Semua Data"
               className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 transition-all shadow-xs cursor-pointer border border-amber-300 active:scale-95"
             >
               <Zap size={14} className="text-slate-950" />
+            </button>
+
+            {/* Tombol Sinkronisasi & Ekspor Langsung Excel Offline */}
+            <button
+              type="button"
+              onClick={syncAndExportOfflineDirect}
+              title="Sinkronisasi & Ekspor Langsung ke Excel (.xlsx) Saat Offline Tanpa Internet"
+              aria-label="Sinkron dan Ekspor Langsung Offline"
+              className="w-7 h-7 inline-flex items-center justify-center rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-all shadow-xs cursor-pointer border border-cyan-300 active:scale-95"
+            >
+              <FileSpreadsheet size={14} className="text-slate-950" />
             </button>
 
             {/* Tombol Bersihkan Data (1 Mata Pelajaran / Menu / Semua) */}
@@ -303,34 +278,29 @@ export const Header: React.FC = () => {
               <Trash2 size={14} />
             </button>
 
-            {/* Status Jaringan Online / Offline */}
+            {/* Tombol Mode Offline Aktif (Khusus Sekolah Pedalaman Papua) */}
             <button
               type="button"
-              onClick={() => setShowInstallModal(true)}
+              onClick={async () => {
+                setShowInstallModal(true);
+                const status = await prepareOfflineMode(true);
+                if (status.swActive || status.cachedAssetsCount > 0 || status.isStandaloneFile) {
+                  showSaveNotification('Mode Offline Papua Pedalaman aktif & siap digunakan tanpa internet!');
+                }
+              }}
               title={
-                isOnline
-                  ? isOfflineReady
-                    ? 'Online & Cache Offline Siap. Klik untuk Instal / Mode Offline'
-                    : 'Online. Klik untuk Instal di Laptop / Unduh Offline'
-                  : 'Mode Offline Aktif & Siap Digunakan'
+                isStandaloneFile
+                  ? 'Mode Offline Portabel Aktif (Papua Pedalaman)'
+                  : isOfflineReady
+                  ? 'Mode Offline Aktif & Siap Tanpa Internet (Pedalaman Papua). Klik untuk unduh / kelola penyimpanan lokal'
+                  : 'Aktifkan Mode Offline Papua Pedalaman (Tanpa Internet)'
               }
-              aria-label={isOnline ? 'Status Online' : 'Status Offline'}
-              className={`w-7 h-7 inline-flex items-center justify-center rounded-lg border transition-all cursor-pointer relative ${
-                isOnline
-                  ? 'bg-emerald-950/90 hover:bg-emerald-900 border-emerald-500/50 text-emerald-300'
-                  : 'bg-amber-950/90 hover:bg-amber-900 border-amber-500/60 text-amber-300'
-              }`}
+              aria-label="Mode Offline Aktif"
+              className="h-7 px-2 inline-flex items-center gap-1.5 rounded-lg border bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/70 text-amber-200 font-bold text-[11px] transition-all cursor-pointer shrink-0"
             >
-              {isOnline ? (
-                <Wifi size={14} className="text-emerald-400" />
-              ) : (
-                <WifiOff size={14} className="text-amber-400" />
-              )}
-              <span
-                className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
-                  isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
-                }`}
-              />
+              <WifiOff size={13} className={isPreparingOffline ? 'animate-pulse text-amber-300' : 'text-amber-300'} />
+              <span className="hidden sm:inline">Mode Offline</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
             </button>
 
             {/* Developer badge button */}

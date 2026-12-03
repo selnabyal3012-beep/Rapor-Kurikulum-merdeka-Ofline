@@ -16,6 +16,7 @@ import {
   AlignLeft,
   AlignJustify,
   AlignCenter,
+  AlignRight,
   Printer,
   LayoutTemplate
 } from 'lucide-react';
@@ -460,12 +461,23 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
                 type="button"
                 onClick={() => setPrintTextAlign('center')}
                 className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
-                  printTextAlign === 'center' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  printTextAlign === 'center' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-white'
                 }`}
                 title="Rata Tengah (Center)"
                 aria-label="Rata Tengah"
               >
                 <AlignCenter size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintTextAlign('right')}
+                className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                  printTextAlign === 'right' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+                title="Rata Kanan (Align Right)"
+                aria-label="Rata Kanan"
+              >
+                <AlignRight size={13} />
               </button>
             </div>
 
@@ -947,6 +959,16 @@ export const PrintTypographyControl: React.FC<PrintTypographyControlProps> = ({
                     title="Rata Tengah"
                   >
                     <AlignCenter size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintTextAlign('right')}
+                    className={`p-1.5 rounded-lg cursor-pointer ${
+                      printTextAlign === 'right' ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-white'
+                    }`}
+                    title="Rata Kanan"
+                  >
+                    <AlignRight size={14} />
                   </button>
                 </div>
               </div>

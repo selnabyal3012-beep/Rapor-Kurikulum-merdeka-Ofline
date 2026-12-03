@@ -81,7 +81,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
     "revision": "d41d8cd98f00b204e9800998ecf8427e"
   }, {
     "url": "/index.html",
-    "revision": "0.u6fg21s6re8"
+    "revision": "0.mpb64tf3pm8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -93,9 +93,9 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
     request
   }) => url.origin === self.location.origin && !url.pathname.startsWith("/api/") && !url.pathname.includes("aplikasi-rapor-lengkap.html") && !url.pathname.includes("data-lengkap-aplikasi-rapor.html") && (request.destination === "document" || request.destination === "script" || request.destination === "style" || request.destination === "image" || request.destination === "font"), new workbox.NetworkFirst({
     "cacheName": "rapor-app-shell-cache",
-    "networkTimeoutSeconds": 3,
+    "networkTimeoutSeconds": 2,
     plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 150,
+      maxEntries: 600,
       maxAgeSeconds: 7776000
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]

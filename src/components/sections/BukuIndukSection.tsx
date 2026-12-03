@@ -43,8 +43,20 @@ import {
 import { LogoTutWuriHandayani } from '../common/OfficialLogos';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { PrintTypographyControl } from '../common/PrintTypographyControl';
-import { matchesStudentRecord, matchesStudentScore, isPlaceholderNisn } from '../../utils/studentSyncHelper';
-import { generateReportDescriptionFromTP, getNamaPelajaranAgama } from '../../utils/tpDescriptionHelper';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import {
+  matchesStudentRecord,
+  matchesStudentScore,
+  isPlaceholderNisn,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
+import {
+  generateReportDescriptionFromTP,
+  getNamaPelajaranAgama,
+  getPredikatFromScore,
+  getCapaianFromScore,
+  hasLegacyGenericDescription
+} from '../../utils/tpDescriptionHelper';
 
 type BukuIndukPageTab = 'semua' | 'kaver' | 'petunjuk' | 'biodata' | 'nilai';
 
@@ -217,6 +229,34 @@ export const BukuIndukSection: React.FC = () => {
     );
   };
 
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () => {
+      if (!currentStudent) return '';
+      const lines = db.mataPelajaran.map((m, idx) => {
+        const sc = findBestMatchingScore(
+          db.nilaiAkademik,
+          currentStudent,
+          m.mataPelajaran,
+          transcriptSemester,
+          currentStudent.kelas
+        );
+        return `${idx + 1}. ${getNamaPelajaranAgama(m.mataPelajaran, currentStudent.agama)}: ${
+          sc?.nilaiAkhir || '-'
+        }`;
+      });
+      return [
+        `BUKU INDUK SISWA — ${currentStudent.namaSiswa}`,
+        `NIS: ${cleanVal(currentStudent.nis)} | NISN: ${displayNisn(currentStudent.nisn)} | Kelas: ${currentStudent.kelas} | Semester: ${transcriptSemester}`,
+        ...lines
+      ].join('\n');
+    },
+    sortLabels: {
+      asc: 'Mata pelajaran transkrip diurutkan A → Z',
+      desc: 'Mata pelajaran transkrip diurutkan Z → A',
+      default: 'Urutan mata pelajaran dikembalikan ke susunan kurikulum'
+    }
+  });
+
   // Open Edit Modal for Buku Induk
   const handleOpenEditModal = (student: Student) => {
     setEditStudentTarget(student);
@@ -335,12 +375,12 @@ export const BukuIndukSection: React.FC = () => {
 <head>
   <meta charset="UTF-8" />
   <title>Buku Induk Siswa - ${label}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @page {
       size: ${finalPageCssSize};
       margin: ${paperMargins.top}mm ${paperMargins.right}mm ${paperMargins.bottom}mm ${paperMargins.left}mm;
     }
+    * { box-sizing: border-box; }
     body {
       font-family: ${reportFontCss};
       font-size: ${printFontSize};
@@ -354,6 +394,73 @@ export const BukuIndukSection: React.FC = () => {
       font-family: ${reportFontCss} !important;
       line-height: ${printLineHeight};
     }
+    .mx-auto { margin-left: auto; margin-right: auto; }
+    .bg-white { background-color: #ffffff; }
+    .text-black { color: #000000; }
+    .text-center { text-align: center; }
+    .text-left { text-align: left; }
+    .text-right { text-align: right; }
+    .font-bold { font-weight: 700; }
+    .font-black { font-weight: 900; }
+    .font-semibold { font-weight: 600; }
+    .font-mono { font-family: monospace; }
+    .uppercase { text-transform: uppercase; }
+    .underline { text-decoration: underline; }
+    .tracking-wider { letter-spacing: 0.05em; }
+    .leading-snug { line-height: 1.375; }
+    .flex { display: flex; }
+    .flex-1 { flex: 1 1 0%; }
+    .shrink-0 { flex-shrink: 0; }
+    .justify-between { justify-content: space-between; }
+    .justify-end { justify-content: flex-end; }
+    .items-center { align-items: center; }
+    .grid { display: grid; }
+    .grid-cols-1, .grid-cols-2, .sm\\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .gap-x-8 { column-gap: 2rem; }
+    .gap-y-1 { row-gap: 0.25rem; }
+    .gap-3 { gap: 0.75rem; }
+    .space-y-1 > * + * { margin-top: 0.25rem; }
+    .space-y-1\\.5 > * + * { margin-top: 0.375rem; }
+    .mb-1 { margin-bottom: 0.25rem; }
+    .mb-3 { margin-bottom: 0.75rem; }
+    .mb-4 { margin-bottom: 1rem; }
+    .mt-0\\.5 { margin-top: 0.125rem; }
+    .mt-2 { margin-top: 0.5rem; }
+    .pt-4 { padding-top: 1rem; }
+    .p-2 { padding: 0.5rem; }
+    .p-6, .sm\\:p-10 { padding: 1.5rem; }
+    .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+    .py-1\\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+    .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
+    .px-1\\.5 { padding-left: 0.375rem; padding-right: 0.375rem; }
+    .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+    .pl-4 { padding-left: 1rem; }
+    .pb-0\\.5 { padding-bottom: 0.125rem; }
+    .h-14 { height: 3.5rem; }
+    .w-full { width: 100%; }
+    .w-64 { width: 16rem; }
+    .w-\\[1em\\] { width: 1em; }
+    .w-\\[2\\.8em\\] { width: 2.8em; }
+    .w-\\[4em\\] { width: 4em; }
+    .w-\\[9em\\] { width: 9em; }
+    .w-\\[9\\.5em\\] { width: 9.5em; }
+    .w-\\[10\\.5em\\] { width: 10.5em; }
+    .w-\\[12\\.5em\\] { width: 12.5em; }
+    .w-\\[26\\%\\] { width: 26%; }
+    .w-\\[30\\%\\] { width: 30%; }
+    .border { border: 1px solid #000; }
+    .border-t { border-top: 1px solid #000; }
+    .border-b { border-bottom: 1px solid #000; }
+    .border-black { border-color: #000; }
+    .border-collapse { border-collapse: collapse; }
+    .whitespace-pre { white-space: pre; }
+    .align-middle { vertical-align: middle; }
+    .bg-\\[\\#f2f2f2\\] { background-color: #f2f2f2; }
+    .bg-\\[\\#f9f9f9\\] { background-color: #f9f9f9; }
+    .bg-\\[\\#fcf8e8\\] { background-color: #fcf8e8; }
+    .bg-slate-50 { background-color: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #000; }
     .print-page-break {
       page-break-after: always;
       break-after: page;
@@ -483,13 +590,44 @@ export const BukuIndukSection: React.FC = () => {
     targetList.forEach((s) => {
       db.mataPelajaran.forEach((m) => {
         const namaMapel = getNamaPelajaranAgama(m.mataPelajaran, s.agama);
-        const score = db.nilaiAkademik.find(
-          (n) =>
-            matchesStudentScore(n, s) &&
-            n.mataPelajaran === m.mataPelajaran &&
-            n.kelas === s.kelas &&
-            n.semester === transcriptSemester
+        const score = findBestMatchingScore(
+          db.nilaiAkademik,
+          s,
+          m.mataPelajaran,
+          transcriptSemester,
+          s.kelas
         );
+        const effectiveKkm = m.kkm ?? score?.kkm ?? 70;
+        const effectiveNa = score?.nilaiAkhir ?? 0;
+        const livePredikat =
+          effectiveNa > 0
+            ? getPredikatFromScore(effectiveNa, db.kkmSettings?.kktpRanges, effectiveKkm, db.kkmSettings)
+            : '-';
+        const isStale =
+          !score?.isManualDescription &&
+          effectiveNa > 0 &&
+          (!score?.deskripsiRapor?.trim() ||
+            score.deskripsiRapor === '-' ||
+            hasLegacyGenericDescription(score) ||
+            (livePredikat !== 'Cukup' &&
+              (score.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+                (score.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+            score.predikat !== livePredikat ||
+            score.kkm !== effectiveKkm);
+        const liveDesc = isStale
+          ? generateReportDescriptionFromTP(
+              m.mataPelajaran,
+              s.kelas,
+              effectiveNa,
+              db.tujuanPembelajaran,
+              s.namaSiswa,
+              s.agama,
+              db.kkmSettings,
+              s.bukuInduk?.namaPanggilan,
+              effectiveKkm
+            ).deskripsiRapor
+          : score?.deskripsiRapor || score?.deskripsiTercapai || '-';
+
         nilaiRows.push([
           nilaiRows.length + 1,
           cleanVal(s.nis),
@@ -499,10 +637,10 @@ export const BukuIndukSection: React.FC = () => {
           transcriptSemester,
           namaMapel,
           m.kelompok,
-          score?.kkm ?? m.kkm ?? 70,
-          score?.nilaiAkhir ?? 0,
-          score?.predikat ?? '-',
-          score?.deskripsiRapor || score?.deskripsiTercapai || '-'
+          effectiveKkm,
+          effectiveNa,
+          score?.isManualDescription && score?.predikat ? score.predikat : livePredikat,
+          liveDesc
         ]);
       });
     });
@@ -549,42 +687,77 @@ export const BukuIndukSection: React.FC = () => {
 
     // Student transcript scores
     const studentScores = db.mataPelajaran.map((mapel) => {
-      const found = db.nilaiAkademik.find(
-        (n) =>
-          matchesStudentScore(n, student) &&
-          n.mataPelajaran === mapel.mataPelajaran &&
-          n.kelas === student.kelas &&
-          n.semester === transcriptSemester
+      const found = findBestMatchingScore(
+        db.nilaiAkademik,
+        student,
+        mapel.mataPelajaran,
+        transcriptSemester,
+        student.kelas
       );
+      const kkm = mapel.kkm ?? found?.kkm ?? 75;
+      const nilaiAkhir = found?.nilaiAkhir ?? 0;
+      const livePredikat =
+        nilaiAkhir > 0
+          ? getPredikatFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+          : '-';
+      const liveCapaian =
+        nilaiAkhir > 0
+          ? getCapaianFromScore(nilaiAkhir, db.kkmSettings?.kktpRanges, kkm, db.kkmSettings)
+          : '-';
       const autoDesc =
-        found && found.nilaiAkhir > 0
+        found && nilaiAkhir > 0
           ? generateReportDescriptionFromTP(
               mapel.mataPelajaran,
               student.kelas,
-              found.nilaiAkhir,
+              nilaiAkhir,
               db.tujuanPembelajaran,
               student.namaSiswa,
-              student.agama
+              student.agama,
+              db.kkmSettings,
+              student.bukuInduk?.namaPanggilan,
+              kkm
             ).deskripsiRapor
           : '';
 
-      const desc =
-        found?.deskripsiRapor && found.deskripsiRapor.trim() !== '' && found.deskripsiRapor !== '-'
+      const isManual = Boolean(found?.isManualDescription);
+      const hasStaleDesc =
+        !found?.deskripsiRapor?.trim() ||
+        found.deskripsiRapor === '-' ||
+        hasLegacyGenericDescription(found) ||
+        (livePredikat !== 'Cukup' &&
+          (found.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+            (found.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+        found.predikat !== livePredikat ||
+        found.kkm !== kkm;
+
+      const desc = isManual
+        ? found?.deskripsiRapor && found.deskripsiRapor.trim() !== '' && found.deskripsiRapor !== '-'
           ? found.deskripsiRapor
-          : autoDesc || found?.deskripsiTercapai || '-';
+          : autoDesc || found?.deskripsiTercapai || '-'
+        : hasStaleDesc
+        ? autoDesc || found?.deskripsiRapor || found?.deskripsiTercapai || '-'
+        : found?.deskripsiRapor || autoDesc || '-';
 
       return {
         mapel,
         namaTampil: getNamaPelajaranAgama(mapel.mataPelajaran, student.agama),
-        kkm: found?.kkm ?? mapel.kkm ?? 70,
-        nilaiAkhir: found?.nilaiAkhir ?? 0,
-        capaian: found?.capaianKompetensi || found?.predikat || '-',
+        kkm,
+        nilaiAkhir,
+        capaian: isManual ? found?.capaianKompetensi || found?.predikat || liveCapaian : liveCapaian,
         deskripsi: desc
       };
     });
 
-    const wajibScores = studentScores.filter((s) => s.mapel.kelompok === 'Wajib');
-    const pilihanMulokScores = studentScores.filter((s) => s.mapel.kelompok !== 'Wajib');
+    const rawWajib = studentScores.filter((s) => s.mapel.kelompok === 'Wajib');
+    const rawPilihanMulok = studentScores.filter((s) => s.mapel.kelompok !== 'Wajib');
+    const sortFn = (a: (typeof studentScores)[number], b: (typeof studentScores)[number]) =>
+      wordBar.subjectSortOrder === 'asc'
+        ? a.namaTampil.localeCompare(b.namaTampil, 'id')
+        : b.namaTampil.localeCompare(a.namaTampil, 'id');
+    const wajibScores =
+      wordBar.subjectSortOrder === 'default' ? rawWajib : [...rawWajib].sort(sortFn);
+    const pilihanMulokScores =
+      wordBar.subjectSortOrder === 'default' ? rawPilihanMulok : [...rawPilihanMulok].sort(sortFn);
     const scoredItems = studentScores.filter((s) => s.nilaiAkhir > 0);
     const totalNilai = scoredItems.reduce((acc, s) => acc + s.nilaiAkhir, 0);
     const rataRata = scoredItems.length > 0 ? (totalNilai / scoredItems.length).toFixed(2) : '-';
@@ -1179,7 +1352,7 @@ export const BukuIndukSection: React.FC = () => {
                       {item.nilaiAkhir > 0 ? item.nilaiAkhir : '-'}
                     </td>
                     <td
-                      className="border border-black py-1.5 px-2 align-middle leading-snug"
+                      className="border border-black py-1.5 px-2 align-middle leading-snug report-desc-cell"
                       style={{ textAlign: printTextAlign }}
                     >
                       {item.deskripsi}
@@ -1189,7 +1362,7 @@ export const BukuIndukSection: React.FC = () => {
 
                 {pilihanMulokScores.length > 0 && (
                   <>
-                    <tr className="bg-slate-50 font-bold">
+                    <tr className="bg-slate-50 font-bold report-shading-row">
                       <td className="border border-black py-1 px-1.5 text-center">#</td>
                       <td colSpan={3} className="border border-black py-1 px-2 uppercase text-[10px]">
                         Muatan Lokal &amp; Mata Pelajaran Pilihan
@@ -1207,7 +1380,7 @@ export const BukuIndukSection: React.FC = () => {
                           {item.nilaiAkhir > 0 ? item.nilaiAkhir : '-'}
                         </td>
                         <td
-                          className="border border-black py-1.5 px-2 align-middle leading-snug"
+                          className="border border-black py-1.5 px-2 align-middle leading-snug report-desc-cell"
                           style={{ textAlign: printTextAlign }}
                         >
                           {item.deskripsi}
@@ -1295,7 +1468,7 @@ export const BukuIndukSection: React.FC = () => {
                 <div className="font-bold border-b border-black pb-0.5">
                   Catatan Wali Kelas &amp; Keputusan
                 </div>
-                <p className="leading-snug min-h-[28px]">
+                <p className="leading-snug min-h-[28px] report-catatan-cell">
                   {studentNote?.catatanWaliKelas || 'Terus tingkatkan semangat belajar dan kedisiplinan.'}
                 </p>
                 {isSem2 && (
@@ -1731,9 +1904,31 @@ export const BukuIndukSection: React.FC = () => {
         )}
       </div>
 
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Buku Induk"
+        onPrint={handlePrintBukuInduk}
+        contextLabel={`Kls ${selectedKelas} • ${
+          transcriptSemester === 'Genap' || transcriptSemester === '2' ? 'Sem 2' : 'Sem 1'
+        }`}
+        students={filteredStudents.map((s) => ({
+          id: s.idSiswa,
+          label: `${s.namaSiswa} (${cleanVal(s.nis)})`
+        }))}
+        selectedStudentId={currentStudent?.idSiswa}
+        onSelectStudent={(id) => setPrintTargetStudentId(id)}
+        onPrevStudent={handlePrevStudent}
+        onNextStudent={handleNextStudent}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
       {/* 2. AREA KERTAS PRATINJAU & CETAK BUKU INDUK */}
       {isPreviewVisible && (
-        <div id="buku-induk-print-area" className="space-y-8 pb-10">
+        <div
+          id="buku-induk-print-area"
+          onClick={wordBar.handleStageFormatPainterClick}
+          className={`space-y-8 pb-10 ${wordBar.stageClasses}`}
+        >
           {studentsToRender.length === 0 ? (
             <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 text-sm">
               Belum ada data siswa pada Kelas {selectedKelas}. Silakan tambahkan siswa di menu Data Siswa.

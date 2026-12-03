@@ -21,7 +21,7 @@ import { useApp } from '../../context/AppContext';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { exportClassComprehensiveWorkbook, exportClassLegerToCsv } from '../../utils/exportHelper';
 import { parseAndImportTemplate } from '../../utils/templateImporter';
-import { matchesStudentScore } from '../../utils/studentSyncHelper';
+import { matchesStudentScore, findBestMatchingScore } from '../../utils/studentSyncHelper';
 import { DEFAULT_KKM_SETTINGS } from '../../data/defaultData';
 import { AcademicScore, Student } from '../../types';
 
@@ -349,24 +349,16 @@ export const AcademicRecapSection: React.FC = () => {
 
   // Resolve AcademicScore for a student + column
   const findStudentColScore = (student: Student, col: LegerSubjectColumn): AcademicScore | undefined => {
-    const studentScores = db.nilaiAkademik.filter(
-      (n) => matchesStudentScore(n, student) && n.semester === selectedSemester
+    const primaryMatch = findBestMatchingScore(
+      db.nilaiAkademik,
+      student,
+      col.label,
+      selectedSemester,
+      selectedKelas
     );
-
-    if (col.isAgama) {
-      const agamaName = (student.agama || '').trim().toLowerCase();
-      // Prioritize exact student religion match first
-      const exactReligion = agamaName
-        ? studentScores.find((n) => {
-            const mp = n.mataPelajaran.trim().toLowerCase();
-            return mp.includes('agama') && mp.includes(agamaName);
-          })
-        : undefined;
-      if (exactReligion) return exactReligion;
-      return studentScores.find((n) => n.mataPelajaran.trim().toLowerCase().includes('agama'));
-    }
-
-    return studentScores.find((n) => {
+    if (primaryMatch) return primaryMatch;
+    return db.nilaiAkademik.find((n) => {
+      if (!matchesStudentScore(n, student) || n.semester !== selectedSemester) return false;
       const mp = n.mataPelajaran.trim().toLowerCase();
       return col.matchNames.some((mn) => mn === mp);
     });

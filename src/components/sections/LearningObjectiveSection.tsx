@@ -21,11 +21,13 @@ import {
   HelpCircle,
   LayoutGrid
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp, PAPER_SIZE_MAP } from '../../context/AppContext';
 import { LearningObjective, ClassLevel, FaseType } from '../../types';
 import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { useSaveFeedback } from '../../hooks/useSaveFeedback';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import { triggerSafePrint } from '../../utils/printHelper';
 import {
   resolveTpSlots,
   getMatchedTpsForSubjectAndStudent,
@@ -182,12 +184,16 @@ export const LearningObjectiveSection: React.FC = () => {
     selectedTpMapel,
     setSelectedTpMapel,
     filteredStudent,
+    selectedStudentFilter,
+    setSelectedStudentFilter,
     syncAllScoresWithTPDescriptions,
     showSaveNotification,
     setActiveMenu,
     openClearDataModal,
     setActiveSubjectForClear,
-    clearDataVersion
+    clearDataVersion,
+    paperSize,
+    paperOrientation
   } = appContext;
 
   const [viewMode, setViewMode] = useState<'spreadsheet' | 'list_table'>('spreadsheet');
@@ -717,8 +723,73 @@ export const LearningObjectiveSection: React.FC = () => {
     );
   };
 
+  const studentsInClass = useMemo(
+    () => db.siswa.filter((s) => s.kelas === selectedKelas && s.statusSiswa === 'Aktif'),
+    [db.siswa, selectedKelas]
+  );
+
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () => {
+      const target =
+        selectedTpMapel !== 'SEMUA'
+          ? filteredTPs
+          : db.tujuanPembelajaran.filter((t) => t.kelas === selectedKelas);
+      return target
+        .map((t, i) => `${i + 1}. [${t.mataPelajaran} - ${t.kodeTp}] ${t.tujuanPembelajaran}`)
+        .join('\n');
+    },
+    sortLabels: {
+      asc: 'Urutan mata pelajaran & TP A → Z',
+      desc: 'Urutan mata pelajaran & TP Z → A',
+      default: 'Urutan standar mata pelajaran'
+    }
+  });
+
+  const displayedMapel = useMemo(() => {
+    if (wordBar.subjectSortOrder === 'default') return db.mataPelajaran;
+    return [...db.mataPelajaran].sort((a, b) => {
+      const cmp = a.mataPelajaran.localeCompare(b.mataPelajaran, 'id');
+      return wordBar.subjectSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [db.mataPelajaran, wordBar.subjectSortOrder]);
+
+  const sortedFilteredTPs = useMemo(() => {
+    if (wordBar.subjectSortOrder === 'default') return filteredTPs;
+    return [...filteredTPs].sort((a, b) => {
+      const cmp = `${a.mataPelajaran} ${a.tujuanPembelajaran}`.localeCompare(
+        `${b.mataPelajaran} ${b.tujuanPembelajaran}`,
+        'id'
+      );
+      return wordBar.subjectSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [filteredTPs, wordBar.subjectSortOrder]);
+
+  const paperSpec = PAPER_SIZE_MAP[paperSize] || PAPER_SIZE_MAP.F4;
+  const pageSizeCss =
+    paperOrientation === 'portrait'
+      ? `${paperSpec.widthMm}mm ${paperSpec.heightMm}mm`
+      : `${paperSpec.heightMm}mm ${paperSpec.widthMm}mm`;
+
+  const handlePrint = () => {
+    triggerSafePrint({
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
+  };
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
+      <style>{`
+        @media print {
+          @page {
+            size: ${pageSizeCss};
+            margin: 10mm;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
       {/* Hidden file input for Excel import */}
       <input
         ref={fileInputRef}
@@ -733,7 +804,7 @@ export const LearningObjectiveSection: React.FC = () => {
       />
 
       {/* Filter Nama Siswa Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print bg-white border border-slate-200 rounded-xl px-3.5 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <StudentFilterSelect />
           <div className="flex items-center gap-1.5 text-xs">
@@ -796,11 +867,39 @@ export const LearningObjectiveSection: React.FC = () => {
         </div>
       </div>
 
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak TP"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • Fase ${selectedFase}`}
+        students={[
+          { id: 'SEMUA', label: `Semua Siswa (${studentsInClass.length})` },
+          ...studentsInClass.map((s) => ({
+            id: s.idSiswa,
+            label: `${s.namaSiswa} (${s.nisn || '-'})`
+          }))
+        ]}
+        selectedStudentId={selectedStudentFilter || 'SEMUA'}
+        onSelectStudent={(id) => {
+          setSelectedStudentFilter(id);
+          const chosen = studentsInClass.find((s) => s.idSiswa === id);
+          if (chosen?.agama) {
+            setSelectedAgamaFilter(chosen.agama);
+          } else if (id === 'SEMUA') {
+            setSelectedAgamaFilter('Semua');
+          }
+        }}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
       {/* EXCEL SPREADSHEET WORKSPACE (MATCHING REFERENCE SCREENSHOT) */}
-      <div className="rounded-xl border-2 border-slate-900 overflow-hidden shadow-md bg-cyan-300">
+      <div
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`rounded-xl border-2 border-slate-900 overflow-hidden shadow-md bg-cyan-300 ${wordBar.stageClasses} word-editable-scope`}
+      >
         <div className="flex items-stretch min-h-[560px]">
           {/* LEFT VERTICAL BLUE RAIL */}
-          <aside className="w-[138px] shrink-0 bg-blue-700 border-r-2 border-slate-900 p-1.5 flex flex-col gap-1.5 select-none">
+          <aside className="no-print w-[138px] shrink-0 bg-blue-700 border-r-2 border-slate-900 p-1.5 flex flex-col gap-1.5 select-none">
             {/* Home & Formula Info (?) Icon Row */}
             <div className="flex items-center justify-center gap-1 pb-1 border-b border-blue-500/70">
               <button
@@ -855,7 +954,7 @@ export const LearningObjectiveSection: React.FC = () => {
               <div className="text-[9px] font-black uppercase tracking-wider text-cyan-200 text-center">
                 Lompat Mapel
               </div>
-              {db.mataPelajaran.map((mapel, mIdx) => {
+              {displayedMapel.map((mapel, mIdx) => {
                 const colorClass = SUBJECT_RAIL_COLORS[mIdx % SUBJECT_RAIL_COLORS.length];
                 const isActive = selectedTpMapel === mapel.mataPelajaran;
                 return (
@@ -1032,7 +1131,7 @@ export const LearningObjectiveSection: React.FC = () => {
             {viewMode === 'spreadsheet' && (
               <div className="p-3 overflow-x-auto flex-1">
                 <div className="flex items-start gap-4 w-max pb-2">
-                  {db.mataPelajaran.map((mapel) => {
+                  {displayedMapel.map((mapel) => {
                     const isAgamaSubject = isAgamaSubjectName(mapel.mataPelajaran);
                     const effectiveAgamaKey = isAgamaSubject
                       ? normalizeAgamaKey(selectedAgamaFilter)
@@ -1278,7 +1377,7 @@ export const LearningObjectiveSection: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {filteredTPs.map((tp, idx) => (
+                        {sortedFilteredTPs.map((tp, idx) => (
                           <tr key={tp.id} className="hover:bg-slate-50">
                             <td className="py-2 px-3 text-center font-bold text-slate-400">{idx + 1}</td>
                             <td className="py-2 px-3 font-mono font-extrabold text-blue-700 whitespace-nowrap">
@@ -1286,7 +1385,7 @@ export const LearningObjectiveSection: React.FC = () => {
                                 {tp.kodeTp}
                               </span>
                             </td>
-                            <td className="py-2 px-3 font-semibold text-slate-800">
+                            <td className="word-formatted-cell py-2 px-3 font-semibold text-slate-800">
                               {tp.mataPelajaran}
                             </td>
                             <td className="py-2 px-3 text-center">
@@ -1294,7 +1393,7 @@ export const LearningObjectiveSection: React.FC = () => {
                                 {tp.agama || 'Semua'}
                               </span>
                             </td>
-                            <td className="py-2 px-3 text-slate-700 leading-relaxed">
+                            <td className="word-formatted-cell py-2 px-3 text-slate-700 leading-relaxed">
                               {tp.tujuanPembelajaran}
                             </td>
                             <td className="py-2 px-3 text-right whitespace-nowrap">

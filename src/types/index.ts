@@ -251,6 +251,7 @@ export interface AcademicScore {
   deskripsiTercapai: string;
   deskripsiPerluPeningkatan: string;
   deskripsiRapor: string;
+  isManualDescription?: boolean;
 }
 
 export interface Extracurricular {
@@ -396,6 +397,7 @@ export interface BobotNilaiRapor {
 export interface KkmGlobalSettings {
   deskripsiDenganRentangPredikat: boolean;
   deskripsiDiawaliNamaPanggilan: boolean;
+  useKkmFormula?: boolean;
   bobot: BobotNilaiRapor;
   bobotPerMapel?: Record<string, BobotNilaiRapor>;
   kktpRanges: KktpRangeItem[];

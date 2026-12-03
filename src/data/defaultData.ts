@@ -3,6 +3,7 @@ import { DatabaseState, KkmGlobalSettings } from '../types';
 export const DEFAULT_KKM_SETTINGS: KkmGlobalSettings = {
   deskripsiDenganRentangPredikat: true,
   deskripsiDiawaliNamaPanggilan: true,
+  useKkmFormula: true,
   bobot: {
     namaPenilaianTp: 'SUMATIF TUJUAN PEMBELAJARAN',
     bobotTp: 1,
@@ -12,7 +13,7 @@ export const DEFAULT_KKM_SETTINGS: KkmGlobalSettings = {
   kktpRanges: [
     {
       id: 'sangat_baik',
-      min: 88,
+      min: 93,
       max: 100,
       predikat: 'Sangat Baik',
       labelPredikat: 'Sangat baik',
@@ -20,16 +21,16 @@ export const DEFAULT_KKM_SETTINGS: KkmGlobalSettings = {
     },
     {
       id: 'baik',
-      min: 74,
-      max: 87,
+      min: 84,
+      max: 92,
       predikat: 'Baik',
       labelPredikat: 'Baik',
       kalimatAwal: 'Menunjukkan penguasaan yang baik dalam'
     },
     {
       id: 'cukup',
-      min: 60,
-      max: 73,
+      min: 75,
+      max: 83,
       predikat: 'Cukup',
       labelPredikat: 'Cukup',
       kalimatAwal: 'Menunjukkan penguasaan yang cukup dalam'
@@ -37,7 +38,7 @@ export const DEFAULT_KKM_SETTINGS: KkmGlobalSettings = {
     {
       id: 'perlu_bimbingan',
       min: 0,
-      max: 59,
+      max: 74,
       predikat: 'Perlu Bimbingan',
       labelPredikat: 'Perlu bimbingan',
       kalimatAwal: 'Perlu bimbingan dalam'

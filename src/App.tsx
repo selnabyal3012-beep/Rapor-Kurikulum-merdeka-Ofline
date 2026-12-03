@@ -34,7 +34,6 @@ import { TemplateDataSection } from './components/sections/TemplateDataSection';
 import { PrintReportSection } from './components/sections/PrintReportSection';
 import { SettingsSection } from './components/sections/SettingsSection';
 import { BackupRestoreSection } from './components/sections/BackupRestoreSection';
-import { GoogleSheetsSection } from './components/sections/GoogleSheetsSection';
 import { UserGuideSection } from './components/sections/UserGuideSection';
 import { SaveNotificationToast } from './components/common/SaveNotificationToast';
 import { OfflineIndicator } from './components/common/PWAInstallControl';
@@ -109,8 +108,6 @@ const MainContent: React.FC = () => {
         return <SettingsSection />;
       case 'backup_restore':
         return <BackupRestoreSection />;
-      case 'google_sheets':
-        return <GoogleSheetsSection />;
       case 'buku_panduan':
         return <UserGuideSection />;
       default:

@@ -5,7 +5,7 @@ import {
   saveStyledWorkbook
 } from './excelTableHelper';
 import { Student, AcademicScore, SchoolIdentity, ClassLevel, SemesterType, Subject } from '../types';
-import { matchesStudentScore } from './studentSyncHelper';
+import { matchesStudentScore, findBestMatchingScore } from './studentSyncHelper';
 
 /**
  * Utility helper to download CSV with UTF-8 BOM so Microsoft Excel
@@ -400,9 +400,7 @@ export function exportClassComprehensiveWorkbook(
   // --- SHEET 1: LEGER NILAI ---
   const matrix = siswaKelas.map((s) => {
     const scores = mapelList.map((m) => {
-      const match = db.nilaiAkademik.find(
-        (n) => matchesStudentScore(n, s) && n.mataPelajaran === m.mataPelajaran && n.semester === semester
-      );
+      const match = findBestMatchingScore(db.nilaiAkademik, s, m.mataPelajaran, semester, kelas);
       return match && match.nilaiAkhir > 0 ? match.nilaiAkhir : null;
     });
 
@@ -498,9 +496,7 @@ export function exportClassComprehensiveWorkbook(
   // --- SHEET 3+: NILAI PER MATA PELAJARAN ---
   mapelList.forEach((mapel) => {
     const mapelScores = siswaKelas.map((s) => {
-      const found = db.nilaiAkademik.find(
-        (n) => matchesStudentScore(n, s) && n.mataPelajaran === mapel.mataPelajaran && n.semester === semester
-      );
+      const found = findBestMatchingScore(db.nilaiAkademik, s, mapel.mataPelajaran, semester, kelas);
       return found || {
         nisn: s.nisn,
         namaSiswa: s.namaSiswa,
@@ -555,9 +551,7 @@ export function exportClassLegerToCsv(
 
   const matrix = siswaKelas.map((s) => {
     const scores = mapelList.map((m) => {
-      const match = db.nilaiAkademik.find(
-        (n) => matchesStudentScore(n, s) && n.mataPelajaran === m.mataPelajaran && n.semester === semester
-      );
+      const match = findBestMatchingScore(db.nilaiAkademik, s, m.mataPelajaran, semester, kelas);
       return match ? match.nilaiAkhir : null;
     });
 

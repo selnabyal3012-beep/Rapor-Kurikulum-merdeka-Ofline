@@ -8,17 +8,15 @@ interface CloseAppModalProps {
 }
 
 export const CloseAppModal: React.FC<CloseAppModalProps> = ({ isOpen, onClose }) => {
-  const { exportDatabaseJson } = useApp();
+  const { exportDatabaseJson, showSaveNotification } = useApp();
 
   if (!isOpen) return null;
 
   const handleCloseWindow = () => {
-    // Try closing the tab/window or reload/redirect to blank
     try {
       window.close();
     } catch {}
-    // If browser prevents window.close(), show feedback
-    alert('Aplikasi siap ditutup. Anda dapat menutup tab atau jendela browser Anda sekarang dengan aman. Semua data Anda di SD Negeri Balil telah tersimpan.');
+    showSaveNotification('Aplikasi siap ditutup. Semua data di SD Negeri Balil sudah tersimpan aman secara lokal.');
     onClose();
   };
 

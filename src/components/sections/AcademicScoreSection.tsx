@@ -15,12 +15,15 @@ import {
   Upload,
   AlertCircle
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp, PAPER_SIZE_MAP } from '../../context/AppContext';
+import { DEFAULT_KKM_SETTINGS } from '../../data/defaultData';
 import { AcademicScore } from '../../types';
 import { StandardActionToolbar } from '../common/StandardActionToolbar';
 import { SaveStatusIndicator } from '../common/SaveStatusIndicator';
 import { StudentFilterSelect } from '../common/StudentFilterSelect';
 import { useSaveFeedback } from '../../hooks/useSaveFeedback';
+import { DocumentPrintAndFormatBar, useWordFormattingBar } from '../print/DocumentPrintAndFormatBar';
+import { triggerSafePrint } from '../../utils/printHelper';
 import {
   generateReportDescriptionFromTP,
   getMatchedTpsForSubjectAndStudent,
@@ -34,10 +37,12 @@ import {
   clampScore,
   formatStudentCallName,
   isAgamaSubjectName,
+  isPancasilaSubjectName,
   getLingkupMateriScopeKey,
   resolveLingkupMateriTitles,
   matchesCanonicalSubject,
-  resolveBobotForSubject
+  resolveBobotForSubject,
+  hasLegacyGenericDescription
 } from '../../utils/tpDescriptionHelper';
 import {
   exportSubjectScoresToExcel,
@@ -51,7 +56,12 @@ import {
   saveStyledWorkbook
 } from '../../utils/excelTableHelper';
 import { parseAndImportTemplate, ImportResult } from '../../utils/templateImporter';
-import { matchesStudentScore, isPlaceholderNisn, buildUniqueScoreId } from '../../utils/studentSyncHelper';
+import {
+  matchesStudentScore,
+  isPlaceholderNisn,
+  buildUniqueScoreId,
+  findBestMatchingScore
+} from '../../utils/studentSyncHelper';
 
 const RELIGION_TABS = [
   { key: 'Hindu', label: 'HINDU', bg: 'bg-fuchsia-500 hover:bg-fuchsia-600 text-white border-fuchsia-300' },
@@ -108,6 +118,8 @@ export const AcademicScoreSection: React.FC = () => {
     selectedKelas,
     selectedSemester,
     filteredStudent,
+    selectedStudentFilter,
+    setSelectedStudentFilter,
     saveNilaiAkademik,
     bulkSaveNilai,
     saveLingkupMateriTitles,
@@ -116,7 +128,9 @@ export const AcademicScoreSection: React.FC = () => {
     showSaveNotification,
     setActiveMenu,
     openReportPreview,
-    setActiveSubjectForClear
+    setActiveSubjectForClear,
+    paperSize,
+    paperOrientation
   } = appContext;
   const { status: saveStatus, triggerSave, lastSavedTime } = useSaveFeedback();
 
@@ -211,13 +225,15 @@ export const AcademicScoreSection: React.FC = () => {
   }, [showHiddenColumns, lmTitles]);
 
   const buildInitialRow = (s: (typeof siswaKelas)[number], mapelName: string): AcademicScore => {
-    const existing = db.nilaiAkademik.find(
-      (n) =>
-        matchesStudentScore(n, s) &&
-        matchesCanonicalSubject(n.mataPelajaran, mapelName) &&
-        n.semester === selectedSemester
+    const existing = findBestMatchingScore(
+      db.nilaiAkademik,
+      s,
+      mapelName,
+      selectedSemester,
+      selectedKelas
     );
     const mapelObj = db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, mapelName));
+    const subjectKkm = mapelObj?.kkm ?? existing?.kkm ?? 75;
     const matchedTps = getMatchedTpsForSubjectAndStudent(
       mapelName,
       selectedKelas,
@@ -226,6 +242,7 @@ export const AcademicScoreSection: React.FC = () => {
     );
 
     if (existing) {
+      const canonicalMapel = isAgamaSubjectName(mapelName) ? existing.mataPelajaran || mapelName : mapelName;
       if (hasKurikulumMerdekaInputs(existing)) {
         const subjectLmTitles = resolveLingkupMateriTitles(
           db.lingkupMateriTitles,
@@ -240,35 +257,118 @@ export const AcademicScoreSection: React.FC = () => {
           mapelName,
           subjectLmTitles,
           db.kkmSettings,
-          callName
+          callName,
+          subjectKkm
         );
-        const effectiveNa = existing.nilaiAkhir > 0 ? existing.nilaiAkhir : km.nilaiAkhir;
+        const effectiveNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : existing.nilaiAkhir;
+        const fallbackTp =
+          effectiveNa > 0 && (!km.deskripsiTercapai || !km.deskripsiPerluPeningkatan)
+            ? generateReportDescriptionFromTP(
+                mapelName,
+                selectedKelas,
+                effectiveNa,
+                db.tujuanPembelajaran,
+                s.namaSiswa,
+                s.agama,
+                db.kkmSettings,
+                s.bukuInduk?.namaPanggilan,
+                subjectKkm
+              )
+            : null;
+        const liveTertinggi = km.deskripsiTercapai || fallbackTp?.deskripsiTercapai || '';
+        const liveTerendah = km.deskripsiPerluPeningkatan || fallbackTp?.deskripsiPerluPeningkatan || '';
+        const liveRapor =
+          km.deskripsiRapor ||
+          [liveTertinggi, liveTerendah].filter(Boolean).join(' ').trim() ||
+          fallbackTp?.deskripsiRapor ||
+          '';
+
         return {
           ...existing,
           idSiswa: s.idSiswa,
           nisn: s.nisn,
           namaSiswa: s.namaSiswa,
           kelas: selectedKelas,
-          kkm: mapelObj?.kkm ?? existing.kkm ?? 75,
+          semester: selectedSemester,
+          mataPelajaran: canonicalMapel,
+          kkm: subjectKkm,
           naSumatifTp: km.naSumatifTp,
           naSumatifLm: km.naSumatifLm,
           naSumatifSas: km.naSumatifSas,
           jumlahNilai: km.jumlahNilai,
           nilaiAkhir: effectiveNa,
-          predikat: getPredikatFromScore(effectiveNa, db.kkmSettings?.kktpRanges),
-          capaianKompetensi: getCapaianFromScore(effectiveNa, db.kkmSettings?.kktpRanges),
-          deskripsiTercapai: km.deskripsiTercapai || existing.deskripsiTercapai,
-          deskripsiPerluPeningkatan: km.deskripsiPerluPeningkatan || existing.deskripsiPerluPeningkatan,
-          deskripsiRapor: km.deskripsiRapor || existing.deskripsiRapor
+          predikat: getPredikatFromScore(effectiveNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+          capaianKompetensi: getCapaianFromScore(effectiveNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+          deskripsiTercapai: existing.isManualDescription
+            ? existing.deskripsiTercapai
+            : liveTertinggi || existing.deskripsiTercapai,
+          deskripsiPerluPeningkatan: existing.isManualDescription
+            ? existing.deskripsiPerluPeningkatan
+            : liveTerendah || existing.deskripsiPerluPeningkatan,
+          deskripsiRapor: existing.isManualDescription
+            ? existing.deskripsiRapor
+            : liveRapor || existing.deskripsiRapor
         };
       }
+      const manualNa = existing.nilaiAkhir ?? 0;
+      const livePredikat =
+        manualNa > 0
+          ? getPredikatFromScore(manualNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings)
+          : existing.predikat;
+      const liveCapaian =
+        manualNa > 0
+          ? getCapaianFromScore(manualNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings)
+          : existing.capaianKompetensi;
+      const shouldRegenerateNonKm =
+        manualNa > 0 &&
+        !existing.isManualDescription &&
+        (!existing.deskripsiRapor?.trim() ||
+          !existing.deskripsiTercapai?.trim() ||
+          !existing.deskripsiPerluPeningkatan?.trim() ||
+          existing.deskripsiRapor.trim() === (existing.deskripsiTercapai || '').trim() ||
+          (existing.deskripsiTercapai || '').trim() === (existing.deskripsiPerluPeningkatan || '').trim() ||
+          hasLegacyGenericDescription(existing) ||
+          (livePredikat !== 'Cukup' &&
+            (existing.deskripsiRapor.toLowerCase().includes('penguasaan yang cukup') ||
+              (existing.deskripsiTercapai || '').toLowerCase().includes('penguasaan yang cukup'))) ||
+          existing.predikat !== livePredikat ||
+          existing.kkm !== subjectKkm);
+      const regeneratedNonKm = shouldRegenerateNonKm
+        ? generateReportDescriptionFromTP(
+            mapelName,
+            selectedKelas,
+            manualNa,
+            db.tujuanPembelajaran,
+            s.namaSiswa,
+            s.agama,
+            db.kkmSettings,
+            s.bukuInduk?.namaPanggilan,
+            subjectKkm
+          )
+        : null;
+
       return {
         ...existing,
         idSiswa: s.idSiswa,
         nisn: s.nisn,
         namaSiswa: s.namaSiswa,
         kelas: selectedKelas,
-        kkm: mapelObj?.kkm ?? existing.kkm ?? 75
+        semester: selectedSemester,
+        mataPelajaran: canonicalMapel,
+        kkm: subjectKkm,
+        ...(manualNa > 0
+          ? {
+              predikat: livePredikat,
+              capaianKompetensi: liveCapaian,
+              ...(regeneratedNonKm
+                ? {
+                    deskripsiTercapai: regeneratedNonKm.deskripsiTercapai,
+                    deskripsiPerluPeningkatan: regeneratedNonKm.deskripsiPerluPeningkatan,
+                    deskripsiRapor: regeneratedNonKm.deskripsiRapor
+                  }
+                : {})
+            }
+          : {})
       };
     }
 
@@ -353,6 +453,8 @@ export const AcademicScoreSection: React.FC = () => {
   };
 
   const applyKmUpdate = (studentObj: (typeof siswaKelas)[number], draft: AcademicScore) => {
+    const mapelObj = db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, selectedMapel));
+    const subjectKkm = mapelObj?.kkm ?? draft.kkm ?? 75;
     const matchedTps = getMatchedTpsForSubjectAndStudent(
       selectedMapel,
       selectedKelas,
@@ -372,7 +474,8 @@ export const AcademicScoreSection: React.FC = () => {
       selectedMapel,
       studentLmTitles,
       db.kkmSettings,
-      callName
+      callName,
+      subjectKkm
     );
     const fallbackDesc =
       km.nilaiAkhir > 0 && !km.deskripsiTercapai
@@ -384,7 +487,8 @@ export const AcademicScoreSection: React.FC = () => {
             studentObj.namaSiswa,
             studentObj.agama,
             db.kkmSettings,
-            studentObj.bukuInduk?.namaPanggilan
+            studentObj.bukuInduk?.namaPanggilan,
+            subjectKkm
           )
         : null;
 
@@ -394,18 +498,25 @@ export const AcademicScoreSection: React.FC = () => {
       km.deskripsiRapor ||
       (tertinggi && terendah ? `${tertinggi} ${terendah}` : tertinggi || fallbackDesc?.deskripsiRapor || '');
 
+    const finalNa = km.nilaiAkhir > 0 ? km.nilaiAkhir : draft.nilaiAkhir > 0 ? draft.nilaiAkhir : 0;
+
     return {
       ...draft,
+      mataPelajaran: selectedMapel,
+      semester: selectedSemester,
+      kelas: selectedKelas,
+      kkm: subjectKkm,
       naSumatifTp: km.naSumatifTp,
       naSumatifLm: km.naSumatifLm,
       naSumatifSas: km.naSumatifSas,
       jumlahNilai: km.jumlahNilai,
-      nilaiAkhir: km.nilaiAkhir,
-      predikat: getPredikatFromScore(km.nilaiAkhir, db.kkmSettings?.kktpRanges),
-      capaianKompetensi: getCapaianFromScore(km.nilaiAkhir, db.kkmSettings?.kktpRanges),
-      deskripsiTercapai: km.hasKmInputs ? tertinggi : '',
-      deskripsiPerluPeningkatan: km.hasKmInputs ? terendah : '',
-      deskripsiRapor: km.hasKmInputs ? combined : ''
+      nilaiAkhir: finalNa,
+      predikat: getPredikatFromScore(finalNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+      capaianKompetensi: getCapaianFromScore(finalNa, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+      deskripsiTercapai: km.hasKmInputs || finalNa > 0 ? tertinggi : '',
+      deskripsiPerluPeningkatan: km.hasKmInputs || finalNa > 0 ? terendah : '',
+      deskripsiRapor: km.hasKmInputs || finalNa > 0 ? combined : '',
+      isManualDescription: false
     };
   };
 
@@ -492,6 +603,8 @@ export const AcademicScoreSection: React.FC = () => {
     };
 
     if (field === 'nilaiAkhir') {
+      const mapelObj = db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, selectedMapel));
+      const subjectKkm = mapelObj?.kkm ?? current.kkm ?? 75;
       const rawStr = value.trim();
       const na = rawStr === '' ? 0 : clampScore(rawStr);
       const tpRes =
@@ -504,27 +617,32 @@ export const AcademicScoreSection: React.FC = () => {
               studentObj.namaSiswa,
               studentObj.agama,
               db.kkmSettings,
-              studentObj.bukuInduk?.namaPanggilan
+              studentObj.bukuInduk?.namaPanggilan,
+              subjectKkm
             )
           : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
       updated = {
         ...updated,
+        kkm: subjectKkm,
         nilaiAkhir: na,
-        predikat: getPredikatFromScore(na, db.kkmSettings?.kktpRanges),
-        capaianKompetensi: getCapaianFromScore(na, db.kkmSettings?.kktpRanges),
-        deskripsiTercapai: updated.deskripsiTercapai || tpRes.deskripsiTercapai,
-        deskripsiPerluPeningkatan: updated.deskripsiPerluPeningkatan || tpRes.deskripsiPerluPeningkatan,
-        deskripsiRapor: updated.deskripsiRapor || tpRes.deskripsiRapor
+        predikat: getPredikatFromScore(na, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+        capaianKompetensi: getCapaianFromScore(na, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+        deskripsiTercapai: tpRes.deskripsiTercapai,
+        deskripsiPerluPeningkatan: tpRes.deskripsiPerluPeningkatan,
+        deskripsiRapor: tpRes.deskripsiRapor,
+        isManualDescription: false
       };
     } else if (field === 'deskripsiRapor') {
       updated = {
         ...updated,
-        deskripsiRapor: value
+        deskripsiRapor: value,
+        isManualDescription: true
       };
     } else {
       updated = {
         ...updated,
-        [field]: value
+        [field]: value,
+        isManualDescription: true
       };
       const tertinggi = field === 'deskripsiTercapai' ? value : updated.deskripsiTercapai;
       const terendah = field === 'deskripsiPerluPeningkatan' ? value : updated.deskripsiPerluPeningkatan;
@@ -543,11 +661,13 @@ export const AcademicScoreSection: React.FC = () => {
   };
 
   const handleRecalculateAll = () => {
+    const mapelObj = db.mataPelajaran.find((m) => matchesCanonicalSubject(m.mataPelajaran, selectedMapel));
     const recalculated: Record<string, AcademicScore> = {};
     Object.keys(rows).forEach((studentId) => {
       const item = rows[studentId];
       const studentObj = siswaKelas.find((s) => s.idSiswa === studentId);
       if (!studentObj) return;
+      const subjectKkm = mapelObj?.kkm ?? item.kkm ?? 75;
       if (hasKurikulumMerdekaInputs(item)) {
         recalculated[studentId] = applyKmUpdate(studentObj, item);
       } else {
@@ -562,7 +682,8 @@ export const AcademicScoreSection: React.FC = () => {
                 studentObj.namaSiswa,
                 studentObj.agama,
                 db.kkmSettings,
-                studentObj.bukuInduk?.namaPanggilan
+                studentObj.bukuInduk?.namaPanggilan,
+                subjectKkm
               )
             : { deskripsiTercapai: '', deskripsiPerluPeningkatan: '', deskripsiRapor: '' };
         recalculated[studentId] = {
@@ -570,11 +691,13 @@ export const AcademicScoreSection: React.FC = () => {
           idSiswa: studentObj.idSiswa,
           nisn: studentObj.nisn,
           namaSiswa: studentObj.namaSiswa,
-          predikat: getPredikatFromScore(na, db.kkmSettings?.kktpRanges),
-          capaianKompetensi: getCapaianFromScore(na, db.kkmSettings?.kktpRanges),
+          kkm: subjectKkm,
+          predikat: getPredikatFromScore(na, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+          capaianKompetensi: getCapaianFromScore(na, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
           deskripsiTercapai: tpRes.deskripsiTercapai,
           deskripsiPerluPeningkatan: tpRes.deskripsiPerluPeningkatan,
-          deskripsiRapor: tpRes.deskripsiRapor
+          deskripsiRapor: tpRes.deskripsiRapor,
+          isManualDescription: false
         };
       }
     });
@@ -591,13 +714,14 @@ export const AcademicScoreSection: React.FC = () => {
 
     targetStudents.forEach((student) => {
       allSubjects.forEach((mapel) => {
-        const existing = db.nilaiAkademik.find(
-          (n) =>
-            matchesStudentScore(n, student) &&
-            matchesCanonicalSubject(n.mataPelajaran, mapel.mataPelajaran) &&
-            n.kelas === student.kelas &&
-            n.semester === selectedSemester
+        const existing = findBestMatchingScore(
+          db.nilaiAkademik,
+          student,
+          mapel.mataPelajaran,
+          selectedSemester,
+          student.kelas
         );
+        const subjectKkm = mapel.kkm ?? existing?.kkm ?? 75;
         const matchedTps = getMatchedTpsForSubjectAndStudent(
           mapel.mataPelajaran,
           student.kelas,
@@ -619,7 +743,8 @@ export const AcademicScoreSection: React.FC = () => {
               mapel.mataPelajaran,
               subjectLmTitles,
               db.kkmSettings,
-              callName
+              callName,
+              subjectKkm
             )
           : null;
         const effectiveNA = km ? km.nilaiAkhir : (existing?.nilaiAkhir ?? 0);
@@ -633,7 +758,8 @@ export const AcademicScoreSection: React.FC = () => {
                 student.namaSiswa,
                 student.agama,
                 db.kkmSettings,
-                student.bukuInduk?.namaPanggilan
+                student.bukuInduk?.namaPanggilan,
+                subjectKkm
               )
             : null;
 
@@ -648,7 +774,7 @@ export const AcademicScoreSection: React.FC = () => {
           nisn: student.nisn,
           namaSiswa: student.namaSiswa,
           mataPelajaran: mapel.mataPelajaran,
-          kkm: mapel.kkm ?? existing?.kkm ?? 75,
+          kkm: subjectKkm,
           tpScores: existing?.tpScores,
           lmScores: existing?.lmScores,
           sasNonTes: existing?.sasNonTes,
@@ -658,11 +784,12 @@ export const AcademicScoreSection: React.FC = () => {
           naSumatifSas: km?.naSumatifSas,
           jumlahNilai: km ? km.jumlahNilai : (existing?.jumlahNilai ?? 0),
           nilaiAkhir: effectiveNA,
-          predikat: getPredikatFromScore(effectiveNA, db.kkmSettings?.kktpRanges),
-          capaianKompetensi: getCapaianFromScore(effectiveNA, db.kkmSettings?.kktpRanges),
+          predikat: getPredikatFromScore(effectiveNA, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
+          capaianKompetensi: getCapaianFromScore(effectiveNA, db.kkmSettings?.kktpRanges, subjectKkm, db.kkmSettings),
           deskripsiTercapai: km?.deskripsiTercapai || tpRes?.deskripsiTercapai || existing?.deskripsiTercapai || '',
           deskripsiPerluPeningkatan: km?.deskripsiPerluPeningkatan || tpRes?.deskripsiPerluPeningkatan || existing?.deskripsiPerluPeningkatan || '',
-          deskripsiRapor: km?.deskripsiRapor || tpRes?.deskripsiRapor || existing?.deskripsiRapor || ''
+          deskripsiRapor: km?.deskripsiRapor || tpRes?.deskripsiRapor || existing?.deskripsiRapor || '',
+          isManualDescription: false
         });
       });
     });
@@ -915,10 +1042,57 @@ export const AcademicScoreSection: React.FC = () => {
       ? `Agama ${agamaFilter}`
       : selectedMapel;
 
+  const wordBar = useWordFormattingBar({
+    onCopyStudentSummary: () =>
+      displayedSiswa
+        .map((s, idx) => {
+          const item = rows[s.idSiswa];
+          return `${idx + 1}. ${s.namaSiswa} (${displayMapelTitle}): NA=${item?.nilaiAkhir || 0} | ${item?.deskripsiRapor || '-'}`;
+        })
+        .join('\n'),
+    sortLabels: {
+      asc: 'Urutan nama siswa A → Z',
+      desc: 'Urutan nama siswa Z → A',
+      default: 'Urutan standar daftar siswa'
+    }
+  });
+
+  const sortedDisplayedSiswa = useMemo(() => {
+    if (wordBar.subjectSortOrder === 'default') return displayedSiswa;
+    return [...displayedSiswa].sort((a, b) => {
+      const cmp = a.namaSiswa.localeCompare(b.namaSiswa, 'id');
+      return wordBar.subjectSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [displayedSiswa, wordBar.subjectSortOrder]);
+
+  const paperSpec = PAPER_SIZE_MAP[paperSize] || PAPER_SIZE_MAP.F4;
+  const pageSizeCss =
+    paperOrientation === 'portrait'
+      ? `${paperSpec.widthMm}mm ${paperSpec.heightMm}mm`
+      : `${paperSpec.heightMm}mm ${paperSpec.widthMm}mm`;
+
+  const handlePrint = () => {
+    triggerSafePrint({
+      onFallbackNotify: (msg) => showSaveNotification(msg)
+    });
+  };
+
   return (
     <div className="space-y-2.5">
+      <style>{`
+        @media print {
+          @page {
+            size: ${pageSizeCss};
+            margin: 10mm;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
       {/* Header Toolbar */}
-      <div className="bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print bg-white rounded-xl p-2.5 sm:p-3 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div className="p-1.5 bg-cyan-50 text-cyan-800 rounded-lg border border-cyan-200 shrink-0">
             <FileSpreadsheet size={18} />
@@ -1093,8 +1267,30 @@ export const AcademicScoreSection: React.FC = () => {
         templateLabel="Template Rekap Nilai"
       />
 
+      {/* TOMBOL CETAK, KERTAS & PITA FORMAT GAYA WORD */}
+      <DocumentPrintAndFormatBar
+        printLabel="Cetak Nilai"
+        onPrint={handlePrint}
+        contextLabel={`Kls ${selectedKelas} • ${
+          selectedSemester === 'Genap' || selectedSemester === '2' ? 'Sem 2' : 'Sem 1'
+        }`}
+        students={[
+          { id: 'SEMUA', label: `Semua Siswa (${siswaKelas.length})` },
+          ...siswaKelas.map((s) => ({
+            id: s.idSiswa,
+            label: `${s.namaSiswa} (${s.nisn || '-'})`
+          }))
+        ]}
+        selectedStudentId={selectedStudentFilter || 'SEMUA'}
+        onSelectStudent={(id) => setSelectedStudentFilter(id)}
+        ribbonProps={wordBar.ribbonProps}
+      />
+
       {/* EXCEL-STYLE REKAP NILAI TOP BANNER */}
-      <div className="rounded-xl border-2 border-slate-800 overflow-hidden shadow-sm">
+      <div
+        onClick={wordBar.handleStageFormatPainterClick}
+        className={`rounded-xl border-2 border-slate-800 overflow-hidden shadow-sm ${wordBar.stageClasses} word-editable-scope`}
+      >
         <div className="bg-cyan-300 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b-2 border-slate-800">
           {/* Kiri: Cluster Tombol Agama (2x3) seperti Excel Rekap Nilai */}
           <div className="flex items-center gap-2.5">
@@ -1149,22 +1345,58 @@ export const AcademicScoreSection: React.FC = () => {
                   bTp > 0
                     ? `Rumus NA = (${bTp}*S.TP + ${bLm}*S.LM + ${bSas}*S.AS)/${tot}`
                     : `Rumus NA = (${bLm}*S.LM + ${bSas}*S.AS)/${tot}`;
+                const agamaMapelObj = db.mataPelajaran.find((m) => isAgamaSubjectName(m.mataPelajaran));
+                const pknMapelObj = db.mataPelajaran.find((m) => isPancasilaSubjectName(m.mataPelajaran));
+                const customLabel = isAgamaSubjectName(selectedMapel)
+                  ? 'Rumus Khusus Agama'
+                  : isPancasilaSubjectName(selectedMapel)
+                  ? 'Rumus Khusus PKN'
+                  : 'Rumus Khusus Mapel';
+
                 return (
-                  <button
-                    type="button"
-                    onClick={() => setShowFormulaEditor((v) => !v)}
-                    className={`px-2 py-0.5 text-[10px] font-bold border rounded-sm cursor-pointer transition-colors inline-flex items-center gap-1 ${
-                      isCustom
-                        ? 'bg-amber-200 hover:bg-amber-100 text-slate-950 border-amber-700'
-                        : 'bg-white/90 hover:bg-white text-slate-900 border-slate-700'
-                    }`}
-                    title="Klik untuk mengatur rumus bobot khusus mata pelajaran ini (terpisah dari mapel lain)"
-                  >
-                    <span>{formulaLabel}</span>
-                    <span className="px-1 py-0 text-[9px] rounded-xs bg-slate-900 text-white">
-                      {isCustom ? 'Khusus Mapel' : 'Umum'}
-                    </span>
-                  </button>
+                  <div className="inline-flex items-center gap-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowFormulaEditor((v) => !v)}
+                      className={`px-2 py-0.5 text-[10px] font-bold border rounded-sm cursor-pointer transition-colors inline-flex items-center gap-1 ${
+                        isCustom
+                          ? 'bg-amber-200 hover:bg-amber-100 text-slate-950 border-amber-700'
+                          : 'bg-white/90 hover:bg-white text-slate-900 border-slate-700'
+                      }`}
+                      title="Klik untuk memisahkan atau mengatur rumus bobot khusus mata pelajaran ini (Agama & PKN terpisah)"
+                    >
+                      <span>{formulaLabel}</span>
+                      <span className="px-1 py-0 text-[9px] rounded-xs bg-slate-900 text-white">
+                        {isCustom ? customLabel : 'Rumus Umum'}
+                      </span>
+                    </button>
+                    {agamaMapelObj && !isAgamaSubjectName(selectedMapel) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleMapelChange(agamaMapelObj.mataPelajaran);
+                          setShowFormulaEditor(true);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-500 rounded-sm cursor-pointer"
+                        title="Pindah & atur rumus khusus Pendidikan Agama"
+                      >
+                        Rumus Agama
+                      </button>
+                    )}
+                    {pknMapelObj && !isPancasilaSubjectName(selectedMapel) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleMapelChange(pknMapelObj.mataPelajaran);
+                          setShowFormulaEditor(true);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-bold bg-lime-100 hover:bg-lime-200 text-lime-950 border border-lime-600 rounded-sm cursor-pointer"
+                        title="Pindah & atur rumus khusus Pendidikan Pancasila (PKN)"
+                      >
+                        Rumus PKN
+                      </button>
+                    )}
+                  </div>
                 );
               })()}
             </div>
@@ -1217,7 +1449,7 @@ export const AcademicScoreSection: React.FC = () => {
         {showFormulaEditor && (
           <div className="bg-amber-50 px-3 py-2 border-b border-slate-400 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-extrabold text-slate-900">
-              Rumus Khusus ({selectedMapel}):
+              Rumus Terpisah ({selectedMapel}):
             </span>
             <select
               value={formulaDraft.namaPenilaianTp}
@@ -1286,32 +1518,32 @@ export const AcademicScoreSection: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                if (!db.kkmSettings) return;
-                const nextPerMapel = { ...(db.kkmSettings.bobotPerMapel || {}) };
+                const baseSettings = db.kkmSettings || DEFAULT_KKM_SETTINGS;
+                const nextPerMapel = { ...(baseSettings.bobotPerMapel || {}) };
                 Object.keys(nextPerMapel).forEach((k) => {
                   if (matchesCanonicalSubject(k, selectedMapel)) delete nextPerMapel[k];
                 });
                 nextPerMapel[selectedMapel] = { ...formulaDraft };
                 saveKkmSettingsAndApplyFormula({
-                  ...db.kkmSettings,
+                  ...baseSettings,
                   bobotPerMapel: nextPerMapel
                 });
                 setShowFormulaEditor(false);
               }}
               className="h-7 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-md cursor-pointer"
             >
-              Simpan Rumus Mapel Ini
+              Simpan Rumus {isAgamaSubjectName(selectedMapel) ? 'Agama' : isPancasilaSubjectName(selectedMapel) ? 'PKN' : 'Mapel Ini'}
             </button>
             <button
               type="button"
               onClick={() => {
-                if (!db.kkmSettings) return;
-                const nextPerMapel = { ...(db.kkmSettings.bobotPerMapel || {}) };
+                const baseSettings = db.kkmSettings || DEFAULT_KKM_SETTINGS;
+                const nextPerMapel = { ...(baseSettings.bobotPerMapel || {}) };
                 Object.keys(nextPerMapel).forEach((k) => {
                   if (matchesCanonicalSubject(k, selectedMapel)) delete nextPerMapel[k];
                 });
                 saveKkmSettingsAndApplyFormula({
-                  ...db.kkmSettings,
+                  ...baseSettings,
                   bobotPerMapel: nextPerMapel
                 });
                 setShowFormulaEditor(false);
@@ -1398,7 +1630,7 @@ export const AcademicScoreSection: React.FC = () => {
                   colSpan={visibleTpKeys.length}
                   className="bg-lime-400 text-slate-950 border border-slate-700 py-1.5 px-2 text-xs font-black"
                 >
-                  {db.kkmSettings?.bobot?.namaPenilaianTp === 'FORMATIF'
+                  {resolveBobotForSubject(db.kkmSettings, selectedMapel).namaPenilaianTp === 'FORMATIF'
                     ? 'FORMATIF (PERTIMBANGAN DESKRIPSI)'
                     : 'SUMATIF TUJUAN PEMBELAJARAN'}
                 </th>
@@ -1525,7 +1757,7 @@ export const AcademicScoreSection: React.FC = () => {
             </thead>
 
             <tbody>
-              {displayedSiswa.map((s, idx) => {
+              {sortedDisplayedSiswa.map((s, idx) => {
                 const item = rows[s.idSiswa] || buildInitialRow(s, selectedMapel);
                 const matchedTps = getMatchedTpsForSubjectAndStudent(
                   selectedMapel,
@@ -1535,6 +1767,10 @@ export const AcademicScoreSection: React.FC = () => {
                 );
                 const matchedSlots = resolveTpSlots(matchedTps);
                 const callName = formatStudentCallName(s.namaSiswa, s.bukuInduk?.namaPanggilan);
+                const selectedMapelObj = db.mataPelajaran.find((m) =>
+                  matchesCanonicalSubject(m.mataPelajaran, selectedMapel)
+                );
+                const subjectKkm = selectedMapelObj?.kkm ?? item.kkm ?? 75;
                 const km = hasKurikulumMerdekaInputs(item)
                   ? calculateKurikulumMerdekaScores(
                       item,
@@ -1542,7 +1778,8 @@ export const AcademicScoreSection: React.FC = () => {
                       selectedMapel,
                       lmTitles,
                       db.kkmSettings,
-                      callName
+                      callName,
+                      subjectKkm
                     )
                   : null;
 
@@ -1557,7 +1794,7 @@ export const AcademicScoreSection: React.FC = () => {
                       {idx + 1}
                     </td>
 
-                    <td className="sticky left-[36px] z-10 bg-cyan-100 text-slate-950 border border-slate-700 px-2.5 py-1.5">
+                    <td className="word-formatted-cell sticky left-[36px] z-10 bg-cyan-100 text-slate-950 border border-slate-700 px-2.5 py-1.5">
                       <div className="font-bold text-slate-900 leading-snug">{s.namaSiswa}</div>
                       <div className="flex items-center gap-1.5 text-[9px] text-slate-600 font-mono">
                         <span>{displayNisn}</span>
@@ -1675,7 +1912,7 @@ export const AcademicScoreSection: React.FC = () => {
                     </td>
 
                     {/* DESKRIPSI CAPAIAN TERTINGGI */}
-                    <td className="border border-slate-700 p-1 bg-cyan-100/70">
+                    <td className="word-formatted-cell border border-slate-700 p-1 bg-cyan-100/70">
                       <textarea
                         rows={2}
                         placeholder="Deskripsi capaian tertinggi otomatis dari nilai TP tertinggi..."
@@ -1686,7 +1923,7 @@ export const AcademicScoreSection: React.FC = () => {
                     </td>
 
                     {/* DESKRIPSI CAPAIAN TERENDAH */}
-                    <td className="border border-slate-700 p-1 bg-cyan-100/70">
+                    <td className="word-formatted-cell border border-slate-700 p-1 bg-cyan-100/70">
                       <textarea
                         rows={2}
                         placeholder="Deskripsi capaian terendah otomatis dari nilai TP terendah..."
@@ -1697,7 +1934,7 @@ export const AcademicScoreSection: React.FC = () => {
                     </td>
 
                     {/* DESKRIPSI RAPOR (OTOMATIS GABUNGAN TERTINGGI + TERENDAH) */}
-                    <td className="border border-slate-700 p-1 bg-indigo-50/80">
+                    <td className="word-formatted-cell border border-slate-700 p-1 bg-indigo-50/80">
                       <textarea
                         rows={2}
                         placeholder="Deskripsi rapor otomatis dari gabungan capaian tertinggi & terendah..."
@@ -1710,7 +1947,7 @@ export const AcademicScoreSection: React.FC = () => {
                 );
               })}
 
-              {displayedSiswa.length === 0 && (
+              {sortedDisplayedSiswa.length === 0 && (
                 <tr>
                   <td
                     colSpan={9 + visibleTpKeys.length + visibleLmKeys.length}
